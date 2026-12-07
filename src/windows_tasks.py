@@ -270,7 +270,10 @@ def _is_due(m: Meeting, now: datetime) -> bool:
         start = datetime.fromisoformat(m.start_time)
     except (TypeError, ValueError):
         return False
-    return start >= now - timedelta(minutes=MISSED_WINDOW_MINUTES)
+    # DST-safe: interpret both times as wall-time aware, then compare.
+    start_aware = start.astimezone() if start.tzinfo is None else start
+    now_aware = now.astimezone() if now.tzinfo is None else now
+    return start_aware >= now_aware - timedelta(minutes=MISSED_WINDOW_MINUTES)
 
 
 def _task_start_matches(task: dict, start: datetime) -> bool:

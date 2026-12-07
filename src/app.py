@@ -2071,8 +2071,9 @@ class ZoomAutoRecorderApp:
         self.current_meeting = meeting
         # Auto-stop relative to the real start, not the scheduled time
         duration = getattr(meeting, "duration_minutes", 0) or 0
+        now_aware = datetime.now().astimezone()
         self._recording_deadline = (
-            datetime.now() + timedelta(minutes=duration) if duration > 0 else None
+            now_aware + timedelta(minutes=duration) if duration > 0 else None
         )
         self._update_status()
         self.rec_control.setVisible(True)
@@ -2205,7 +2206,7 @@ class ZoomAutoRecorderApp:
             self.logger.debug(f"Détection fin de réunion ignorée : {e}")
         # 2) Repli : duree max configuree.
         deadline = getattr(self, "_recording_deadline", None)
-        if deadline and datetime.now() >= deadline:
+        if deadline and datetime.now().astimezone() >= deadline:
             self.logger.info(f"⏰ Durée atteinte — Arrêt de {m.name}")
             self.stop_current_recording()
 
