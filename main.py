@@ -37,6 +37,16 @@ def _acquire_remote_mutex() -> bool:
 
 def main():
     """Entry point for the application."""
+    # Sensibilisation DPI (per-monitor v2, avec replis) AVANT toute fenêtre
+    # ou clic : les coordonnées pywinauto sont physiques, et un processus
+    # DPI-unaware serait virtuellement mis à l'échelle par Windows.
+    try:
+        from src.dpi import enable_dpi_awareness
+
+        enable_dpi_awareness()
+    except Exception:
+        pass
+
     # Mode serveur de contrôle à distance (démarrage automatique à l'ouverture
     # de session). L'interface est réduite dans la barre des tâches et reste
     # ouverte : elle se restaure à la réception d'un ordre distant.

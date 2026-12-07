@@ -4,6 +4,7 @@ Handles: Launch → Join → Passcode → Meeting → Record
 """
 import time
 import os
+import re
 import subprocess
 import logging
 import threading
@@ -141,6 +142,21 @@ def _norm_title(text: str) -> str:
     """
     normalized = unicodedata.normalize("NFKD", text or "")
     return "".join(ch for ch in normalized if not unicodedata.combining(ch)).lower()
+
+
+def _norm_label(text: str) -> str:
+    """Normalise un libelle de bouton pour comparaison avec _GUARD_OK_LABELS.
+
+    Minuscules + accents supprimés (comme ``_norm_title``), apostrophes
+    typographiques ramenees a l'ASCII, espaces (y compris insécables)
+    reduits et ponctuation finale ignorees : « D'Accord ! » matche donc
+    « d'accord », quel que soit le niveau de langue installe.
+    """
+    normalized = unicodedata.normalize("NFKD", text or "")
+    cleaned = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    cleaned = cleaned.replace("\u2019", "'").replace("\u02bc", "'")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().lower()
+    return cleaned.rstrip("!.? ")
 
 
 class ZoomAutomation:
@@ -2269,10 +2285,12 @@ class ZoomAutomation:
         "SysShadow", "Chrome_SystemMessageWindow", "MediaContextNotificationWindow",
         "TaskListThumbnailWnd", "ForegroundStaging",
     )
-    # Libelles de validation utilises pour fermer un message.
+    # Libelles de validation utilises pour fermer un message (comparaison
+    # normalisee : minuscules, accents et ponctuation finale ignorees).
     _GUARD_OK_LABELS = (
-        "ok", "d'accord", "oui", "yes", "got it", "compris", "j'ai compris",
-        "continuer", "continue",
+        "ok", "okay", "d'accord", "oui", "yes", "got it", "compris",
+        "j'ai compris", "continuer", "continue",
+        "accepter", "accept", "agree", "understood",
     )
 
     @staticmethod
@@ -2375,12 +2393,18 @@ class ZoomAutomation:
 
     @classmethod
     def _guard_button_is_validation(cls, btn) -> bool:
-        """Vrai si le bouton UIA est un bouton de validation (pas la barre de titre)."""
+        """Vrai si le bouton UIA est un bouton de validation (pas la barre de titre).
+
+        Le libellé est comparé après normalisation (``_norm_label``) :
+        minuscules, accents et apostrophes typographiques ignorés, espaces
+        réduits, ponctuation finale non comptée — « D'Accord ! » matche
+        donc « d'accord ».
+        """
         try:
-            name = (btn.window_text() or "").strip().lower()
+            name = _norm_label(btn.window_text())
         except Exception:
             return False
-        if name not in cls._GUARD_OK_LABELS:
+        if not name or name not in cls._GUARD_OK_LABELS:
             return False
         try:
             if btn.parent().element_info.control_type == "TitleBar":
@@ -2622,13 +2646,16 @@ class ZoomAutomation:
         self._popup_guard_known = {h for h in self._popup_guard_known if h in alive}
 
         # Messages dessines *dans* la fenetre de reunion (avis d'enregistrement
-        # Zoom avec un bouton OK) : on clique sur OK. L'arbre UIA d'un
-        # navigateur etant plus lourd, on le parcourt moins souvent.
+        # Zoom avec un bouton OK) : on clique sur OK. Un parcours UIA complet
+        # a un cout CPU non negligeable, encore plus pour un navigateur :
+        # on le fait donc toutes les 3 s (Zoom) ou toutes les 10 s
+        # (navigateur) seulement — les messages de confirmation restent
+        # affiches assez longtemps pour etre detectes a ce rythme.
         try:
             self._guard_tick_count = getattr(self, "_guard_tick_count", 0) + 1
             browsers = ("chrome.exe", "msedge.exe", "firefox.exe", "brave.exe",
                         "opera.exe", "vivaldi.exe")
-            every = 10 if self._meeting_process_name() in browsers else 2
+            every = 10 if self._meeting_process_name() in browsers else 3
             if self._guard_tick_count % every == 0:
                 self._guard_dismiss_ok_dialogs()
         except Exception as e:

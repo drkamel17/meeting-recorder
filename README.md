@@ -48,6 +48,7 @@ auto zoom/
 │   ├── __init__.py
 │   ├── config.py              # Constantes et chemins dynamiques
 │   ├── logger.py              # Logging
+│   ├── dpi.py                 # Sensibilisation DPI (per-monitor v2, replis)
 │   ├── security.py            # Chiffrement portable
 │   ├── settings.py            # Paramètres persistants (enregistreur, contrôle à distance)
 │   ├── database.py            # SQLite CRUD
@@ -113,7 +114,7 @@ Pendant tout l'enregistrement, l'application surveille les fenêtres qui s'ouvre
 
 - **Boîtes d'alerte et dialogues** (messages d'enregistrement, notifications, popups) : fermés dès leur apparition.
 - **Messages sans titre** (par exemple l'avis Zoom « Cette réunion est enregistrée ») : détectés et fermés, même quand la fenêtre n'a pas de titre.
-- **Messages affichés à l'intérieur de la fenêtre Zoom** (avec un bouton OK / D'accord) : le bouton est cliqué automatiquement toutes les 2 secondes.
+- **Messages affichés à l'intérieur de la fenêtre Zoom** (avec un bouton OK / D'accord) : le bouton est cliqué automatiquement. Le libellé est reconnu après normalisation (minuscules, accents, apostrophes typographiques et ponctuation finale ignorés), sur une liste étendue : OK, Okay, D'accord, Oui, Yes, Got it, Compris, J'ai compris, Continuer, Continue, Accepter, Accept, Agree, Understood. Pour limiter la charge CPU, l'arbre UIA n'est parcouru qu'à intervalle régulier : toutes les 3 s en réunion Zoom, toutes les 10 s dans un navigateur Google Meet.
 - **Fenêtres normales** (navigateur, explorateur, etc.) : réduites dans la barre des tâches.
 - **Jamais touchés** : la fenêtre de la réunion, l'application elle-même et KamelRec.
 
@@ -455,6 +456,7 @@ Les nouveaux mots de passe sont chiffrés avec une clé portable de l’applicat
 | Boutons non trouvés | Consulter `data/debug/` pour les captures |
 | Erreur import | `pip install -r requirements.txt` |
 | DB verrouillée | Fermer l'application et réouvrir |
+| Clics décalés sur écran haute résolution (125–150 %) | L'application déclare la sensibilisation DPI per-monitor au démarrage (`src/dpi.py`) ; vérifier le dernier build et l'échelle de l'affichage Windows |
 
 ## 📞 Support
 
