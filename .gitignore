@@ -6,6 +6,7 @@ __pycache__/
 .venv/
 venv/
 env/
+comtypes_cache/
 build/
 *.spec
 
@@ -13,6 +14,9 @@ build/
 *.exe
 *.dll
 *.msi
+
+# PyInstaller output (portable bundles are built into this folder)
+dist/
 
 # Local runtime data — may contain tokens, meeting data, credentials
 data/

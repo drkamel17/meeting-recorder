@@ -38,7 +38,9 @@ Modes spéciaux :
 auto zoom/
 ├── main.py                    # Point d'entrée
 ├── requirements.txt           # Dépendances
-├── build.bat                  # Script PyInstaller
+├── build.py                   # Build PyInstaller (appelé par build.bat)
+├── build.bat                  # Script de build
+├── docs/شرح.txt               # Mode d'emploi du contrôle Gmail (arabe)
 ├── README.md
 ├── KamelRec-1.0.0-Portable.exe
 ├── src/
@@ -53,6 +55,7 @@ auto zoom/
 │   ├── kamelrec.py            # Pilote KamelRec
 │   ├── windows_tasks.py       # Tâches planifiées Windows + démarrage auto
 │   ├── remote_control.py      # Contrôle à distance (page web + Gmail)
+│   ├── telegram_notify.py     # Notifications Telegram (canal optionnel)
 │   ├── clipboard.py           # Copie fiable dans le presse-papiers (Win32)
 │   ├── scheduled_runner.py    # Mode sans interface (avancé)
 │   ├── debug_logger.py        # Debug tools
@@ -155,12 +158,39 @@ Les deux boutons restent **visibles et cliquables en permanence**, y compris apr
 
 > 💡 Le micro et la caméra sont coupés par défaut avant de rejoindre la réunion Google Meet.
 
-## 🔧 Construction EXE
+## 🔧 Construction EXE (portable)
 
 ```powershell
-build.bat
+build.bat            # installe les dépendances puis build
+build.bat --no-deps  # build sans réinstaller les dépendances
 ```
-Résultat : `dist\ZoomAutoRecorder.exe`
+
+Résultat : `dist\ZoomAutoRecorder.exe` (fichier unique, sans console).
+
+**Assets optionnels** — placez-les à côté de `build.bat` (racine du projet) et
+ils seront copiés à côté de l'EXE puis détectés automatiquement :
+
+| Fichier | Rôle |
+|---|---|
+| `KamelRec-1.0.0-Portable.exe` | Moteur d'enregistrement KamelRec (par défaut) |
+| `ffmpeg.exe` | Fusion audio/vidéo de la cascade d'enregistrement interne |
+
+Si les modules de la cascade interne (`mss`, `sounddevice`, OpenCV, `numpy`,
+`imageio_ffmpeg`) sont installés sur la machine de build, ils sont
+**embarqués automatiquement** dans l'EXE par `build.py` ; sinon
+l'application reste entièrement fonctionnelle (Zoom/Meet + moteurs Game Bar
+et KamelRec) — seule la cascade interne « écran + micro » est indisponible.
+
+**Données portables** : au premier lancement, l'EXE écrit dans
+`%LOCALAPPDATA%\ZoomAutoRecorder` (base SQLite, réglages, journaux). Pour un
+bundle 100 % portable (dossier unique, clé USB…), il suffit de placer
+`data\zoom_auto_recorder.db` à côté de l'EXE : l'application bascule alors
+automatiquement sur les dossiers `data\` et `logs\` adjacents.
+
+Les tâches du Planificateur Windows et le démarrage automatique du contrôle à
+distance créés **depuis l'EXE** pointent vers l'EXE lui-même
+(`ZoomAutoRecorder.exe --run-meeting <id>`, `--remote-server`) : le bundle
+est autonome.
 
 ## 🪟 Planification Windows (application fermée)
 

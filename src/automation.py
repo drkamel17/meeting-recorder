@@ -14,7 +14,7 @@ from pywinauto import Desktop
 from pyautogui import click, typewrite, hotkey, moveRel, moveTo
 
 from src.config import (
-    ZOOM_EXE_CANDIDATES, STATE_WAITING_ROOM, STATE_IN_MEETING,
+    APP_DIR, ZOOM_EXE_CANDIDATES, STATE_WAITING_ROOM, STATE_IN_MEETING,
     STATE_RECORDING, STATE_COMPLETED, STATE_ERROR, STATE_PAUSED
 )
 from src.debug_logger import take_zoom_window_screenshot, dump_zoom_ui_tree
@@ -3194,7 +3194,10 @@ class ZoomAutomation:
     @staticmethod
     def _find_ffmpeg() -> str | None:
         """Return a usable ffmpeg executable path."""
-        candidates = []
+        # Ordre de préférence : ffmpeg portable à côté de l'application (build
+        # gelé ou dépôt), puis le binaire statique d'imageio_ffmpeg (si
+        # installé), les emplacements Program Files, et enfin le PATH.
+        candidates = [str(APP_DIR / "ffmpeg.exe")]
         try:
             import imageio_ffmpeg
             candidates.append(imageio_ffmpeg.get_ffmpeg_exe())
