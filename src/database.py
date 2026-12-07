@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from src.config import DB_PATH, DATA_DIR, DEFAULT_RECORDINGS_DIR
-from src.security import encrypt_password, decrypt_password
+from src.security import encrypt_secret, decrypt_secret
 
 logger = logging.getLogger("ZoomAutoRecorder")
 
@@ -127,7 +127,7 @@ class DatabaseManager:
                     recordings_dir, notes, mic_on_start, camera_on_start, chat_open,
                     full_screen, is_enabled, recurrence, status, platform
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (m.name, m.display_name, m.meeting_id, encrypt_password(m.passcode), m.start_time,
+                (m.name, m.display_name, m.meeting_id, encrypt_secret(m.passcode), m.start_time,
                  m.duration_minutes, m.recordings_dir, m.notes, m.mic_on_start,
                  m.camera_on_start, m.chat_open, m.full_screen, m.is_enabled,
                  m.recurrence, m.status, m.platform)
@@ -184,7 +184,7 @@ class DatabaseManager:
             meetings = []
             for row in rows:
                 d = dict(row)
-                d["passcode"] = decrypt_password(d.get("passcode", ""))
+                d["passcode"] = decrypt_secret(d.get("passcode", ""))
                 meetings.append(Meeting(**d))
             return meetings
 
@@ -193,7 +193,7 @@ class DatabaseManager:
             row = conn.execute("SELECT * FROM meetings WHERE id=?", (meeting_id,)).fetchone()
             if row:
                 d = dict(row)
-                d["passcode"] = decrypt_password(d.get("passcode", ""))
+                d["passcode"] = decrypt_secret(d.get("passcode", ""))
                 return Meeting(**d)
             return None
 

@@ -6,7 +6,7 @@ import os
 import secrets
 
 from src.config import APP_SETTINGS_PATH
-from src.security import decrypt_password, encrypt_password
+from src.security import decrypt_secret, encrypt_secret
 
 logger = logging.getLogger("ZoomAutoRecorder")
 
@@ -193,7 +193,7 @@ def get_remote_email_password() -> str:
     if not raw:
         return ""
     try:
-        return decrypt_password(raw)
+        return decrypt_secret(raw)
     except Exception:
         logger.warning("Mot de passe e-mail illisible.")
         return ""
@@ -202,7 +202,7 @@ def get_remote_email_password() -> str:
 def set_remote_email_password(password: str) -> bool:
     settings = load_app_settings()
     password = str(password or "").strip()
-    settings["remote_email_password"] = encrypt_password(password) if password else ""
+    settings["remote_email_password"] = encrypt_secret(password) if password else ""
     return save_app_settings(settings)
 
 

@@ -1173,7 +1173,7 @@ class RemoteControlService:
 
     def _start_web(self) -> bool:
         try:
-            self._httpd = _RemoteHTTPServer(("0.0.0.0", self.web_port), _RemoteRequestHandler, self)
+            self._httpd = _RemoteHTTPServer(("127.0.0.1", self.web_port), _RemoteRequestHandler, self)
         except OSError as exc:
             if _is_our_server(self.web_port):
                 # Une autre instance (par ex. le démarrage automatique) sert
