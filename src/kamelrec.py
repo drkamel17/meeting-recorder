@@ -710,7 +710,8 @@ def subprocess_kill():
     import subprocess
     for name in ("KamelRec.exe", "KamelRec-1.0.0-Portable.exe"):
         try:
-            subprocess.run(["taskkill", "/F", "/IM", name],
+            # /T : tuer l'arbre de processus pour ne pas laisser d'orphelins.
+            subprocess.run(["taskkill", "/F", "/T", "/IM", name],
                            capture_output=True, timeout=10)
         except Exception:
             pass

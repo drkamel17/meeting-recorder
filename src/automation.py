@@ -3133,9 +3133,14 @@ class ZoomAutomation:
     # ═══════════════════════════════════════════════════════════════
 
     def kill_zoom(self):
-        """Kill all Zoom processes."""
+        """Kill all Zoom processes (parent + children)."""
         try:
-            subprocess.run(['taskkill', '/F', '/IM', 'Zoom.exe'], capture_output=True, timeout=5)
+            # /T : tuer l'arbre de processus pour ne pas laisser d'orphelins
+            # (les enfants de Zoom.exe seraient sinon abandonnés).
+            subprocess.run(
+                ['taskkill', '/F', '/T', '/IM', 'Zoom.exe'],
+                capture_output=True, timeout=5,
+            )
             logger.info("Zoom arrêté.")
         except Exception as e:
             logger.debug(f"Erreur arrêt Zoom: {e}")

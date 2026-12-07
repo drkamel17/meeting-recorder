@@ -75,16 +75,30 @@ def _meeting_command(meeting: Meeting) -> tuple[str, str]:
     return _python_executable(), f'"{script}" --run-meeting {meeting.id}'
 
 
+# Fenêtre « StartWhenAvailable » (minutes) : si l'ordinateur était éteint au
+# moment de la réunion, la tâche ne démarrera au réveil que si le retard est
+# encore inférieur à cette valeur. Alignée sur MISSED_WINDOW_MINUTES + 5 min.
+START_WHEN_AVAILABLE_MINUTES = MISSED_WINDOW_MINUTES + 5
+
+
 def _register_task(meeting: Meeting, start: datetime) -> bool:
     name = _task_name(meeting.id)
     executable, arguments = _meeting_command(meeting)
+
+    if not Path(executable).exists():
+        logger.warning(
+            "Planificateur Windows: exécutable introuvable pour la tâche %s (%s) — "
+            "la tâche sera enregistrée mais ne pourra pas démarrer l'application "
+            "(l'application a-t-elle été déplacée ou réinstallée ?).",
+            name, executable,
+        )
 
     script = f"""
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $trigger = New-ScheduledTaskTrigger -Once -At ([datetime]'{start.isoformat(sep=' ')}')
 $action = New-ScheduledTaskAction -Execute {_ps_quote(executable)} -Argument {_ps_quote(arguments)}
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable ([timespan]::FromMinutes({START_WHEN_AVAILABLE_MINUTES}))
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName {_ps_quote(name)} `
@@ -100,7 +114,10 @@ Register-ScheduledTask -TaskName {_ps_quote(name)} `
         logger.warning("Planificateur Windows: création de la tâche %s impossible: %s",
                        name, (result.stderr or result.stdout).strip())
         return False
-    logger.info("🗓️ Tâche Windows créée/mise à jour : %s (%s)", name, start.strftime("%d/%m/%Y %H:%M"))
+    logger.info("🗓️ Tâche Windows créée/mise à jour : %s (%s) — l'ordinateur doit "
+                "être allumé et la session déverrouillée au moment du démarrage "
+                "(l'automatisation Zoom nécessite le bureau de session actif).",
+                name, start.strftime("%d/%m/%Y %H:%M"))
     return True
 
 
@@ -256,8 +273,26 @@ def _is_due(m: Meeting, now: datetime) -> bool:
     return start >= now - timedelta(minutes=MISSED_WINDOW_MINUTES)
 
 
+def _task_start_matches(task: dict, start: datetime) -> bool:
+    """Vrai si le déclencheur de la tâche correspond au démarrage souhaité.
+
+    Le StartBoundary des tâches est du type ``2025-01-01T10:00:00``,
+    éventuellement suivi de décimales ou d'un décalage de fuseau — une
+    comparaison au niveau de la seconde suffit.
+    """
+    boundary = (task.get("start_boundary") or "").strip()
+    if not boundary:
+        return False
+    wanted = start.replace(microsecond=0).isoformat()
+    return boundary[:19] == wanted
+
+
 def sync_windows_tasks(db: DatabaseManager | None = None) -> int:
     """Create/update/delete Windows tasks to match enabled meetings.
+
+    Les tâches en cours d'exécution (lanceur d'une réunion démarrée par le
+    planificateur) ne sont ni supprimées ni ré-enregistrées : ``Unregister``
+    échouerait ou ``Register -Force`` tuerait l'instance en cours.
 
     Returns the number of desired tasks after synchronization.
     """
@@ -281,15 +316,30 @@ def sync_windows_tasks(db: DatabaseManager | None = None) -> int:
             continue
         desired[_task_name(meeting.id)] = (meeting, start)
 
-    existing = _managed_task_names()
+    managed = get_managed_tasks()
+    by_name = {t["name"]: t for t in managed}
+    running = {t["name"] for t in managed if t["state"] == "Running"}
 
     # Remove stale managed tasks (disabled, completed, deleted or past meetings).
-    for name in existing - set(desired):
+    # Une tâche en cours d'exécution est conservée : le nettoyage aura lieu
+    # après son exécution, à la synchronisation suivante.
+    for name in set(by_name) - set(desired):
+        if name in running:
+            logger.info("Planificateur Windows: tâche en cours d'exécution conservée : %s", name)
+            continue
         _unregister_task(name)
 
-    # Create/update desired tasks.
+    # Create/update desired tasks (skip unchanged or running ones).
     created = 0
     for name, (meeting, start) in desired.items():
+        task = by_name.get(name)
+        if task is not None:
+            if name in running:
+                # L'instance tourne (lanceur de la réunion) : Register -Force
+                # la tuerait. Re-synchronisation après son achèvement.
+                continue
+            if _task_start_matches(task, start):
+                continue
         if _register_task(meeting, start):
             created += 1
 
