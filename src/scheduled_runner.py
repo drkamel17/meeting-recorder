@@ -128,20 +128,33 @@ def run_scheduled_meeting(meeting_id: int) -> int:
             logger.error("Enregistrement non démarré.")
             return 10
 
-        # Stay alive and stop after the configured duration.
+        # Stay alive until the configured duration — or earlier when the
+        # meeting ends naturally (detected by the engine every tick).
         duration = max(1, int(meeting.duration_minutes or 60))
         deadline = datetime.now() + timedelta(minutes=duration)
+        ended_early = False
         while datetime.now() < deadline:
             time.sleep(5)
             try:
                 engine.keep_meeting_fullscreen()
             except Exception:
                 pass
+            try:
+                if engine.meeting_ended():
+                    logger.info("Réunion détectée comme terminée avant la durée "
+                                "prévue : %s", meeting.name)
+                    ended_early = True
+                    break
+            except Exception:
+                pass
 
         engine.stop_recording()
         meeting.status = STATE_COMPLETED
         db.update_meeting(meeting)
-        logger.info("✅ Réunion terminée : %s", meeting.name)
+        if ended_early:
+            logger.info("✅ Réunion terminée avant la durée prévue : %s", meeting.name)
+        else:
+            logger.info("✅ Réunion terminée : %s", meeting.name)
         return 0
 
     except Exception as e:

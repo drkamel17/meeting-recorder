@@ -7,6 +7,7 @@ import os
 import subprocess
 import logging
 import threading
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from pywinauto import Desktop
@@ -99,6 +100,50 @@ def _meet_norm(text: str) -> str:
     return " ".join(cleaned.split()).lower()
 
 
+# ── Détection de fin de réunion (multi-signaux, titres de fenêtres) ──
+# Formes sans accents : comparees a la fois brutes et apres _norm_title,
+# pour matcher quelle que soit la langue d'interface installee.
+_ZOOM_END_MARKERS = (
+    "reunion est terminee",
+    "reunion a pris fin",
+    "reunion terminee",
+    "s'est terminee",
+    "meeting ended",
+    "has ended",
+    "call ended",
+    "session ended",
+    "انتهت",
+    "اتسنت",
+    "اكتملت",
+)
+_MEET_END_MARKERS = (
+    "you've left the call",
+    "you have left the call",
+    "you've left",
+    "left the call",
+    "left the meeting",
+    "vous avez quitte l'appel",
+    "vous avez quitte",
+    "l'appel est termine",
+    "call has ended",
+    "call ended",
+    "the call ended",
+    "انتهت المكالمة",
+    "اتسنت المكالمة",
+    "غادرت الاجتماع",
+)
+
+
+def _norm_title(text: str) -> str:
+    """Minuscules + suppression des accents (detecteur de fin de reunion).
+
+    "terminée" devient "terminee" et matche donc indifferemment le titre
+    accentue ou non, quel que soit le niveau de langue installe.
+    """
+    normalized = unicodedata.normalize("NFKD", text or "")
+    return "".join(ch for ch in normalized if not unicodedata.combining(ch)).lower()
+
+
 class ZoomAutomation:
     def __init__(self):
         self.desktop = Desktop(backend="uia")
@@ -117,6 +162,7 @@ class ZoomAutomation:
         self._current_meeting_window = None
         self._current_platform = "zoom"
         self._browser_fallback = None
+        self._end_watch = None
         # Surveillance des fenetres qui surgissent pendant l'enregistrement
         self._popup_guard_active = False
         self._popup_guard_stop = threading.Event()
@@ -244,6 +290,107 @@ class ZoomAutomation:
         """Stocke la fenêtre de réunion courante (Zoom ou navigateur)."""
         self._current_meeting_window = window
         self._current_platform = platform
+        self._end_watch = None
+
+    # Duree de disparition continue de la fenetre requise pour considerer
+    # que la reunion est terminee (tolere un a-coup UIA isole).
+    _END_CONFIRM_SECONDS = 15.0
+
+    @staticmethod
+    def _window_title(win) -> str:
+        """Titre de fenetre, vide si la fenetre est invalide / disparue."""
+        try:
+            return win.window_text() or ""
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _title_indicates_end(title: str, markers) -> bool:
+        """Le titre contient un marqueur de fin (brut ou sans accents)."""
+        raw = (title or "").lower()
+        norm = _norm_title(raw)
+        return any(m in raw or m in norm for m in markers)
+
+    def meeting_ended(self) -> bool:
+        """Detecte si la reunion en cours s'est terminee naturellement.
+
+        Zoom  : marqueurs de fin dans le titre de la fenetre de reunion ou
+                de la fenetre principale, ou disparition de la fenetre de
+                reunion (confirmee sur 15 s pour tolerer un a-coup UIA).
+        Meet  : marqueurs de fin dans le titre du navigateur ("You've left
+                the call" ...), ou disparition de la fenetre navigateur
+                (onglet ferme). Le simple changement d'onglet ne compte
+                PAS comme fin de reunion.
+
+        A appeler periodicement (5-10 s) pendant l'enregistrement pour
+        arreter l'enregistreur des que la reunion est finie, sans attendre
+        la duree max.
+        """
+        try:
+            if getattr(self, "_current_platform", "") == "google_meet":
+                return self._meet_ended()
+            return self._zoom_ended()
+        except Exception as e:
+            logger.debug(f"Détection fin de réunion ignorée : {e}")
+            return False
+
+    def _zoom_ended(self) -> bool:
+        win = self._get_meeting_window()
+        if win is not None:
+            title = self._window_title(win)
+            if self._title_indicates_end(title, _ZOOM_END_MARKERS):
+                self._end_watch = None
+                logger.info("Zoom : fin de réunion détectée (titre: %s).", title)
+                return True
+            self._end_watch = None
+            return False
+
+        # La fenetre de reunion a disparu : Zoom affiche soit un ecran de fin
+        # sur la fenetre principale, soit la reunion a pris fin sans marqueur
+        # exploitable (langue d'interface non couverte).
+        try:
+            main_title = self._window_title(self._get_zoom_window())
+        except Exception:
+            main_title = ""
+        if self._title_indicates_end(main_title, _ZOOM_END_MARKERS):
+            self._end_watch = None
+            logger.info("Zoom : fin de réunion détectée (fenêtre principale: %s).",
+                        main_title)
+            return True
+
+        now = time.time()
+        first = getattr(self, "_end_watch", None)
+        if first is None:
+            self._end_watch = now
+            logger.debug("Zoom : fenêtre de réunion absente, surveillance du "
+                         "disparition (%.0f s).", self._END_CONFIRM_SECONDS)
+            return False
+        if now - first >= self._END_CONFIRM_SECONDS:
+            logger.info("Zoom : fenêtre de réunion absente depuis %.0f s — "
+                        "fin de réunion supposée.", now - first)
+        return now - first >= self._END_CONFIRM_SECONDS
+
+    def _meet_ended(self) -> bool:
+        win = self._get_meeting_window()
+        if win is None:
+            # Fenetre navigateur disparue (onglet ferme, navigateur ferme) :
+            # confirmation sur 15 s comme pour Zoom.
+            now = time.time()
+            first = getattr(self, "_end_watch", None)
+            if first is None:
+                self._end_watch = now
+                return False
+            return now - first >= self._END_CONFIRM_SECONDS
+
+        title = self._window_title(win)
+        if self._title_indicates_end(title, _MEET_END_MARKERS):
+            self._end_watch = None
+            logger.info("Google Meet : fin de réunion détectée (titre: %s).", title)
+            return True
+        # Un onglet different au premier plan ne doit PAS etre interprete
+        # comme fin de reunion.
+        self._end_watch = None
+        return False
 
     # ═══════════════════════════════════════════════════════════════
     # ZOOM AUDIO OUTPUT (must follow the Windows default device so the

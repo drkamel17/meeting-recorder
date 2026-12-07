@@ -2086,7 +2086,7 @@ class ZoomAutoRecorderApp:
             self.status_label.setText("État : En veille")
 
     def _monitor_recording(self):
-        """Stop the recording when the planned duration has elapsed."""
+        """Stop the recording when the meeting ends or the planned duration has elapsed."""
         if not self.current_meeting:
             return
         m = self.current_meeting
@@ -2099,6 +2099,15 @@ class ZoomAutoRecorderApp:
                 self.auto_engine.keep_meeting_fullscreen()
             except Exception as e:
                 self.logger.debug(f"Plein ecran Meet non verifie : {e}")
+        # 1) Fin naturelle de la reunion (detectee avant la duree max).
+        try:
+            if self.auto_engine.meeting_ended():
+                self.logger.info(f"🏁 Réunion terminée détectée — arrêt de {m.name}")
+                self.stop_current_recording()
+                return
+        except Exception as e:
+            self.logger.debug(f"Détection fin de réunion ignorée : {e}")
+        # 2) Repli : duree max configuree.
         deadline = getattr(self, "_recording_deadline", None)
         if deadline and datetime.now() >= deadline:
             self.logger.info(f"⏰ Durée atteinte — Arrêt de {m.name}")
