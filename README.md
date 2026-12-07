@@ -42,6 +42,7 @@ auto zoom/
 ├── build.bat                  # Script de build
 ├── docs/شرح.txt               # Mode d'emploi du contrôle Gmail (arabe)
 ├── README.md
+├── run_tests.py               # Lancer la suite de tests (unittest + 5 scripts de régression)
 ├── KamelRec-1.0.0-Portable.exe
 ├── src/
 │   ├── __init__.py
@@ -65,9 +66,33 @@ auto zoom/
 │       └── windows_tasks_dialog.py
 ├── data/
 │   └── zoom_auto_recorder.db  # Base SQLite
+├── tests/                     # Tests unittest (stdlib, sans dépendance externe)
 └── logs/
     └── app.log                # Journal
 ```
+
+## ✅ Tests
+
+La couverture de test est structurée et ne dépend que de la bibliothèque
+standard d'Python (aucun package supplémentaire requis).
+
+```
+python run_tests.py
+```
+
+`run_tests.py` exécute :
+
+1. La suite `unittest` structurée dans `tests/` (config, sécurité DPAPI,
+   paramètres, base de données, contrôle à distance, planificateur, ffmpeg).
+2. Les 5 scripts de régression historiques (`test_windows_tasks.py`,
+   `test_recording.py`, `test_telegram.py`, `test_meeting_ended.py`,
+   `test_migration.py`).
+
+Les tests sont **hermétiques** : ils réorientent les chemins de la base de
+données et des paramètres vers des dossiers temporaires locaux
+(`_tmp_test_<name>/`), de sorte qu'aucune donnée réelle ni le réseau ne
+sont jamais touchés. Aucun test ne lance Zoom ni ne fait d'automatisation
+d'interface ; seul le chemin d'erreur du mode sans interface est couvert.
 
 ## 🎙️ Choix de l'enregistreur
 
