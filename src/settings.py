@@ -298,6 +298,59 @@ def set_remote_autostart_default_done(done: bool = True) -> bool:
     return save_app_settings(settings)
 
 
+# ═══════════════════════════════════════════════════════════════
+# NOTIFICATIONS TELEGRAM (optionnel, warning-only)
+# ═══════════════════════════════════════════════════════════════
+
+def get_telegram_enabled() -> bool:
+    """Canal Telegram activé (désactivé par défaut)."""
+    return _as_bool(load_app_settings().get("telegram_enabled"), False)
+
+
+def set_telegram_enabled(enabled: bool) -> bool:
+    settings = load_app_settings()
+    settings["telegram_enabled"] = bool(enabled)
+    return save_app_settings(settings)
+
+
+def get_telegram_bot_token() -> str:
+    """Renvoie le jeton du bot Telegram déchiffré (vide si non renseigné)."""
+    raw = str(load_app_settings().get("telegram_bot_token") or "")
+    if not raw:
+        return ""
+    try:
+        return decrypt_secret(raw)
+    except Exception:
+        logger.warning("Jeton Telegram illisible.")
+        return ""
+
+
+def set_telegram_bot_token(token: str) -> bool:
+    settings = load_app_settings()
+    token = str(token or "").strip()
+    settings["telegram_bot_token"] = encrypt_secret(token) if token else ""
+    return save_app_settings(settings)
+
+
+def get_telegram_chat_ids() -> list[str]:
+    raw = load_app_settings().get("telegram_chat_ids") or ""
+    if isinstance(raw, list):
+        items = raw
+    else:
+        items = str(raw).replace(";", ",").split(",")
+    return [str(item).strip() for item in items if str(item).strip()]
+
+
+def set_telegram_chat_ids(chat_ids) -> bool:
+    if isinstance(chat_ids, (list, tuple, set)):
+        value = ", ".join(str(item).strip() for item in chat_ids if str(item).strip())
+    else:
+        value = str(chat_ids or "").strip()
+    settings = load_app_settings()
+    settings["telegram_chat_ids"] = value
+    return save_app_settings(settings)
+
+
 def get_remote_config() -> dict:
     """Complete remote-control configuration (password already decrypted)."""
     return {

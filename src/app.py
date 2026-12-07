@@ -47,6 +47,14 @@ from src.settings import (
     set_remote_email_keyword, set_remote_email_senders, set_remote_email_poll_seconds,
     get_remote_autostart, set_remote_autostart,
     get_remote_autostart_default_done, set_remote_autostart_default_done,
+    get_telegram_enabled, set_telegram_enabled,
+    get_telegram_bot_token, set_telegram_bot_token,
+    get_telegram_chat_ids, set_telegram_chat_ids,
+)
+from src.telegram_notify import (
+    normalize_chat_ids,
+    test_connection as test_telegram_connection,
+    notify_event as send_telegram_notice,
 )
 from src.remote_control import (
     RemoteControlService, test_email_connection,
@@ -1379,6 +1387,51 @@ class ZoomAutoRecorderApp:
         email_help.setStyleSheet("color:#555;font-size:11px;")
         lay.addWidget(email_help)
 
+        # ── Notifications Telegram (option) ───────────────────
+        tg_grid = QGridLayout()
+        tg_grid.setHorizontalSpacing(8)
+        tg_grid.setVerticalSpacing(6)
+
+        self.telegram_cb = QCheckBox(
+            "Envoyer une notification Telegram quand un enregistrement se termine ou échoue"
+        )
+        self.telegram_cb.setChecked(get_telegram_enabled())
+        tg_grid.addWidget(self.telegram_cb, 0, 0, 1, 4)
+
+        tg_grid.addWidget(QLabel("Jeton du bot :"), 1, 0)
+        self.telegram_token_edit = QLineEdit()
+        self.telegram_token_edit.setEchoMode(QLineEdit.Password)
+        if get_telegram_bot_token():
+            self.telegram_token_edit.setPlaceholderText(
+                "•••••••• (déjà enregistré — laissez vide pour conserver)"
+            )
+        else:
+            self.telegram_token_edit.setPlaceholderText("123456:ABC-… (via @BotFather)")
+        tg_grid.addWidget(self.telegram_token_edit, 1, 1, 1, 3)
+
+        tg_grid.addWidget(QLabel("Conversations :"), 2, 0)
+        self.telegram_chat_edit = QLineEdit(", ".join(get_telegram_chat_ids()))
+        self.telegram_chat_edit.setPlaceholderText("Identifiants de conversation, séparés par des virgules")
+        tg_grid.addWidget(self.telegram_chat_edit, 2, 1, 1, 2)
+
+        tg_test_btn = QPushButton("📱 Tester")
+        tg_test_btn.setToolTip(
+            "Envoie un message de test à la première conversation (jeton + identifiant)."
+        )
+        tg_test_btn.clicked.connect(self.test_telegram)
+        tg_grid.addWidget(tg_test_btn, 2, 3)
+        lay.addLayout(tg_grid)
+
+        tg_help = QLabel(
+            "Créez un bot avec <b>@BotFather</b> (commande <code>/newbot</code>) pour obtenir le "
+            "jeton, et un identifiant de conversation avec <b>@userinfobot</b>. Les notifications "
+            "ne sont envoyées que si cette option est activée ; une erreur d'envoi n'affecte "
+            "jamais l'enregistrement."
+        )
+        tg_help.setWordWrap(True)
+        tg_help.setStyleSheet("color:#555;font-size:11px;")
+        lay.addWidget(tg_help)
+
         # ── Démarrage automatique ─────────────────────────────
         self.remote_autostart_cb = QCheckBox(
             "Démarrer le contrôle à distance à l'ouverture de session Windows "
@@ -1571,6 +1624,30 @@ class ZoomAutoRecorderApp:
             self.logger.warning("Contrôle par e-mail : %s", message)
             QMessageBox.warning(self.main_window, "Gmail", message)
 
+    def test_telegram(self):
+        token = self.telegram_token_edit.text().strip() or get_telegram_bot_token()
+        chats_raw = self.telegram_chat_edit.text().strip()
+        chat_ids = (
+            normalize_chat_ids(chats_raw)
+            if chats_raw
+            else get_telegram_chat_ids()
+        )
+        if not token or not chat_ids:
+            QMessageBox.warning(
+                self.main_window, "Telegram",
+                "Renseignez le jeton du bot et au moins un identifiant de conversation "
+                "pour tester la connexion.",
+            )
+            return
+        self.logger.info("Test de la connexion Telegram en cours…")
+        ok, message = test_telegram_connection(token, chat_ids)
+        if ok:
+            self.logger.info("Notifications Telegram : connexion réussie.")
+            QMessageBox.information(self.main_window, "Telegram", message)
+        else:
+            self.logger.warning("Notifications Telegram : %s", message)
+            QMessageBox.warning(self.main_window, "Telegram", message)
+
     def save_remote_settings(self):
         web_enabled = self.remote_web_cb.isChecked()
         port = self.remote_port_spin.value()
@@ -1583,6 +1660,9 @@ class ZoomAutoRecorderApp:
         senders = self.remote_senders_edit.text().strip()
         poll = self.remote_poll_spin.value()
         autostart = self.remote_autostart_cb.isChecked()
+        telegram_enabled = self.telegram_cb.isChecked()
+        tg_token = self.telegram_token_edit.text().strip()
+        tg_chats = self.telegram_chat_edit.text().strip()
 
         # Première activation du contrôle à distance : activer aussi le
         # démarrage avec Windows, sinon le lien ne répond plus après un
@@ -1620,6 +1700,13 @@ class ZoomAutoRecorderApp:
         set_remote_email_poll_seconds(poll)
         set_remote_autostart(autostart)
 
+        # Notifications Telegram (option) : le jeton n'est stocké qu'en cas
+        # de saisie, sinon l'ancien reste en place.
+        set_telegram_enabled(telegram_enabled)
+        if tg_token:
+            set_telegram_bot_token(tg_token)
+        set_telegram_chat_ids(tg_chats)
+
         # Démarrage automatique à l'ouverture de session.
         if autostart:
             if not register_remote_autostart():
@@ -1636,22 +1723,29 @@ class ZoomAutoRecorderApp:
             self.remote_email_password_edit.setPlaceholderText(
                 "•••••••• (déjà enregistré — laissez vide pour conserver)"
             )
+        self.telegram_token_edit.clear()
+        if tg_token:
+            self.telegram_token_edit.setPlaceholderText(
+                "•••••••• (déjà enregistré — laissez vide pour conserver)"
+            )
 
         self._start_remote_service()
         self._update_tray(recreate=True)
         self._refresh_remote_urls()
         self._refresh_remote_info()
         self.logger.info(
-            "Contrôle à distance enregistré : page web %s, e-mail %s, autostart %s.",
+            "Contrôle à distance enregistré : page web %s, e-mail %s, autostart %s, Telegram %s.",
             "activée" if web_enabled else "désactivée",
             "activé" if email_enabled else "désactivé",
             "activé" if autostart else "désactivé",
+            "activé" if telegram_enabled else "désactivé",
         )
         QMessageBox.information(
             self.main_window, "Contrôle à distance",
             "Paramètres enregistrés.\n\n"
             + ("Page web : " + ("active" if (self.remote_service and self.remote_service.is_web_running()) else "arrêtée") + "\n")
             + ("E-mail : " + ("actif" if (self.remote_service and self.remote_service.is_email_running()) else "arrêté") + "\n")
+            + ("Telegram : " + ("activé" if telegram_enabled else "désactivé") + "\n")
             + ("Démarrage automatique : " + ("activé" if autostart else "désactivé"))
         )
 
@@ -2137,6 +2231,22 @@ class ZoomAutoRecorderApp:
         self.load_recordings()
         self._finish_meeting()
 
+    def _notify_telegram(self, event: str, meeting_name: str, detail: str = "") -> None:
+        """Envoie une notification Telegram si le canal est activé.
+
+        Le travail réseau se fait dans un thread dérivé : l'interface et
+        l'enregistrement en cours ne sont jamais bloqués, et une erreur
+        d'envoi se contente d'une entrée de journal (warning-only).
+        """
+        try:
+            threading.Thread(
+                target=send_telegram_notice,
+                args=(event, meeting_name, detail),
+                daemon=True,
+            ).start()
+        except Exception as exc:
+            self.logger.debug("Notification Telegram : %s", exc)
+
     def _finish_meeting(self):
         self._recording_deadline = None
         if self.current_meeting:
@@ -2151,6 +2261,7 @@ class ZoomAutoRecorderApp:
             self.rec_control.set_control_state("stopped")
             self.rec_control.setVisible(False)
             self.logger.info(f"✅ Réunion terminée : {self.current_meeting.name}")
+            self._notify_telegram("completed", self.current_meeting.name)
             self.refresh_dashboard()
 
     def manual_pause_recording(self):

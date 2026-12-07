@@ -40,6 +40,13 @@ logger = logging.getLogger("ZoomAutoRecorder")
 EMAIL_HOST = "imap.gmail.com"
 EMAIL_PORT = 993
 EMAIL_STATE_PATH = DATA_DIR / "remote_email_state.json"
+# Backlog par poll : au plus ce nombre de nouveaux messages est traité par
+# cycle ; le reste est repris au poll suivant (l'ancre avance message par
+# message, aucun e-mail n'est sauté).
+EMAIL_MAX_MESSAGES_PER_POLL = 200
+# Longueur maximale conservée dans RemoteOrder.raw : un corps d'e-mail très
+# volumineux ne doit ni saturer la mémoire ni la file d'actions.
+REMOTE_ORDER_RAW_LIMIT = 20000
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -264,9 +271,10 @@ def parse_remote_order(text: str, source: str = "web", default_title: str = "") 
 
     Formats acceptés : lien Zoom / Google Meet, ID Zoom seul, et lignes
     ``clé: valeur`` (français, anglais ou arabe) pour le code, le nom, le
-    titre, la durée et l'heure de début.
+    titre, la durée et l'heure de début. Les très longs textes sont bornés
+    (``REMOTE_ORDER_RAW_LIMIT``) pour ne pas saturer la mémoire ni la file.
     """
-    text = text or ""
+    text = (text or "")[:REMOTE_ORDER_RAW_LIMIT]
     platform, meeting_id, url_passcode = _extract_target(text)
 
     values: dict[str, str] = {}
@@ -1027,6 +1035,49 @@ def _message_body(message) -> str:
     return html.unescape(html_text)
 
 
+def select_new_uids(mail, state: dict,
+                    max_batch: int = EMAIL_MAX_MESSAGES_PER_POLL) -> list:
+    """Choisit les UIDs à traiter au poll courant et recule l'ancre si besoin.
+
+    - Boîte réinitialisée (ancre placée au-dessus du dernier UID existant,
+      par ex. boîte vidée ou changement de UIDVALIDITY) : l'ancre est
+      recalée sur le dernier message, aucun e-mail n'est traité — sinon
+      toutes les nouvelles arrivées resteraient ignorées définitivement.
+    - Recherche incrémentale ``UID n:*`` : plus de balayage complet de la
+      boîte à chaque poll (coût élevé sur les grosses boîtes).
+    - Backlog borné : au plus ``max_batch`` messages (les plus anciens) par
+      poll ; l'ancre avance message par message, le reste est traité aux
+      polls suivants dans l'ordre chronologique.
+
+    ``state`` est mis à jour sur place (l'appelant le sauvegarde).
+    Retourne la liste des UIDs à traiter (vide = rien à faire ce poll).
+    """
+    last_uid = int(state.get("last_uid") or 0)
+    status, data = mail.uid("search", None, "UID maxuid=ALL")
+    max_uid = int((data[0] or b"0").decode().strip() or 0) if status == "OK" else 0
+    if last_uid and max_uid and last_uid > max_uid:
+        logger.info(
+            "✉️ Contrôle par e-mail : boîte réinitialisée (ancre %d > dernier "
+            "UID %d), surveillance reculée.",
+            last_uid, max_uid,
+        )
+        state["last_uid"] = max_uid
+        return []
+    status, data = mail.uid("search", None, f"UID {last_uid + 1}:*")
+    if status != "OK":
+        raise RuntimeError("recherche des nouveaux messages impossible")
+    raw_uids = (data[0] or b"").split() if data else []
+    new_uids = sorted(int(item) for item in raw_uids if item.isdigit())
+    if len(new_uids) > max_batch:
+        logger.info(
+            "✉️ Contrôle par e-mail : %d nouveaux message(s), %d traités ce "
+            "poll (le reste au poll suivant).",
+            len(new_uids), max_batch,
+        )
+        new_uids = new_uids[:max_batch]
+    return new_uids
+
+
 class EmailOrderWatcher(threading.Thread):
     """Surveille une boîte Gmail et transforme les e-mails en ordres."""
 
@@ -1079,16 +1130,18 @@ class EmailOrderWatcher(threading.Thread):
         try:
             mail.login(address, password)
             mail.select("INBOX", readonly=True)
-            status, data = mail.uid("search", None, "ALL")
-            if status != "OK":
-                raise RuntimeError("recherche des messages impossible")
-            raw_uids = (data[0] or b"").split() if data else []
-            uids = sorted(int(item) for item in raw_uids if item.isdigit())
-            max_uid = uids[-1] if uids else 0
-            last_uid = int(state.get("last_uid") or 0)
 
             if not initialized:
-                state["last_uid"] = max_uid
+                # Première exécution : on n'ancre que le dernier UID
+                # existant, sans traiter l'historique de la boîte (un
+                # vieux e-mail « record » ne doit pas déclencher
+                # d'enregistrement).
+                status, data = mail.uid("search", None, "ALL")
+                if status != "OK":
+                    raise RuntimeError("recherche des messages impossible")
+                raw_uids = (data[0] or b"").split() if data else []
+                uids = sorted(int(item) for item in raw_uids if item.isdigit())
+                state["last_uid"] = uids[-1] if uids else 0
                 state["initialized"] = True
                 self._save_state(state)
                 logger.info(
@@ -1097,7 +1150,15 @@ class EmailOrderWatcher(threading.Thread):
                 )
                 return
 
-            new_uids = [uid for uid in uids if uid > last_uid]
+            anchor_before = int(state.get("last_uid") or 0)
+            new_uids = select_new_uids(mail, state)
+            if not new_uids:
+                # Ancre reculée (boîte réinitialisée) : persister, sinon rien
+                # à faire ce poll.
+                if int(state.get("last_uid") or 0) != anchor_before:
+                    self._save_state(state)
+                return
+
             for uid in new_uids:
                 status, msg_data = mail.uid("fetch", str(uid), "(RFC822)")
                 if status != "OK":

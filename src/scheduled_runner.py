@@ -13,10 +13,25 @@ from src.automation import ZoomAutomation
 from src.config import STATE_COMPLETED, STATE_ERROR, STATE_IN_MEETING, STATE_RECORDING, STATE_WAITING_ROOM
 from src.windows_tasks import remove_windows_task
 from src.logger import setup_logging
+from src.telegram_notify import notify_event as send_telegram_notice
 
 logger = setup_logging()
 
 MISSED_WINDOW_MINUTES = 5
+
+
+def _notify_telegram(event: str, meeting, detail: str = "") -> None:
+    """Notification Telegram en mode tête (sans interface).
+
+    Le processus va se terminer, donc l'envoi est fait de façon synchrone
+    (un thread d'arrière-plan serait tué avant la fin). L'envoi est
+    « warning-only » : `send_telegram_notice` ne lève jamais et une erreur
+    n'affecte ni l'enregistrement ni le code de retour.
+    """
+    try:
+        send_telegram_notice(event, meeting.name, detail)
+    except Exception as exc:
+        logger.debug("Notification Telegram impossible : %s", exc)
 
 
 def run_scheduled_meeting(meeting_id: int) -> int:
@@ -58,6 +73,7 @@ def run_scheduled_meeting(meeting_id: int) -> int:
         meeting.status = STATE_ERROR
         db.update_meeting(meeting)
         remove_windows_task(meeting.id)
+        _notify_telegram("failed", meeting, "Fenêtre de démarrage dépassée.")
         return 5
 
     # Claim the meeting atomically so the running app and this task cannot
@@ -83,6 +99,7 @@ def run_scheduled_meeting(meeting_id: int) -> int:
             if not engine.launch_google_meet(meeting.meeting_id):
                 meeting.status = STATE_ERROR
                 db.update_meeting(meeting)
+                _notify_telegram("failed", meeting, "L'application de visioconférence n'a pas démarré.")
                 return 7
             time.sleep(3)
             display_name = (meeting.display_name or meeting.name or "").strip() or "AutoRecorder"
@@ -96,6 +113,7 @@ def run_scheduled_meeting(meeting_id: int) -> int:
             if not engine.launch_zoom():
                 meeting.status = STATE_ERROR
                 db.update_meeting(meeting)
+                _notify_telegram("failed", meeting, "L'application de visioconférence n'a pas démarré.")
                 return 7
             time.sleep(3)
             display_name = (meeting.display_name or meeting.name or "").strip() or "AutoRecorder"
@@ -110,12 +128,14 @@ def run_scheduled_meeting(meeting_id: int) -> int:
             meeting.status = STATE_WAITING_ROOM
             db.update_meeting(meeting)
             logger.warning("Salle d'attente : %s", meeting.name)
+            _notify_telegram("failed", meeting, "Salle d'attente — l'enregistrement n'a pas pu démarrer.")
             return 8
 
         if result != STATE_IN_MEETING:
             meeting.status = STATE_ERROR
             db.update_meeting(meeting)
             logger.error("Échec de jointure : %s", meeting.name)
+            _notify_telegram("failed", meeting, "Échec de la jointure de la réunion.")
             return 9
 
         meeting.status = STATE_RECORDING
@@ -127,11 +147,13 @@ def run_scheduled_meeting(meeting_id: int) -> int:
             meeting.status = STATE_IN_MEETING
             db.update_meeting(meeting)
             logger.error("Enregistrement non démarré.")
+            _notify_telegram("failed", meeting, "L'enregistrement n'a pas pu être démarré.")
             return 10
 
         # Stay alive until the configured duration — or earlier when the
         # meeting ends naturally (detected by the engine every tick).
         duration = max(1, int(meeting.duration_minutes or 60))
+        _notify_telegram("started", meeting, f"Durée prévue : {duration} min")
         deadline = datetime.now() + timedelta(minutes=duration)
         ended_early = False
         while datetime.now() < deadline:
@@ -154,8 +176,10 @@ def run_scheduled_meeting(meeting_id: int) -> int:
         db.update_meeting(meeting)
         if ended_early:
             logger.info("✅ Réunion terminée avant la durée prévue : %s", meeting.name)
+            _notify_telegram("completed", meeting, "Terminée avant la durée prévue.")
         else:
             logger.info("✅ Réunion terminée : %s", meeting.name)
+            _notify_telegram("completed", meeting, f"Durée prévue : {duration} min.")
         return 0
 
     except Exception as e:
@@ -166,4 +190,5 @@ def run_scheduled_meeting(meeting_id: int) -> int:
         except Exception:
             pass
         remove_windows_task(meeting.id)
+        _notify_telegram("failed", meeting, f"Erreur interne : {e}")
         return 11
