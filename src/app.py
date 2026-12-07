@@ -42,6 +42,7 @@ from src.settings import (
     ENGINE_KAMELREC, ENGINE_WINDOWS_GAMEBAR, ENGINE_LABELS,
     get_remote_config, get_remote_web_token, regenerate_remote_web_token,
     set_remote_web_enabled, set_remote_web_port, set_remote_web_token,
+    get_remote_web_bind, set_remote_web_bind,
     set_remote_email_enabled, set_remote_email_address, set_remote_email_password,
     set_remote_email_keyword, set_remote_email_senders, set_remote_email_poll_seconds,
     get_remote_autostart, set_remote_autostart,
@@ -70,6 +71,13 @@ STATUS_COLORS = {
     STATE_ERROR: "#f8d7da",
     STATE_CANCELLED: "#e2e3e5",
 }
+
+
+def _mask_url(url: str) -> str:
+    """Masque la query string (jeton d'accès) d'un URL avant écriture au journal."""
+    text = str(url or "")
+    q = text.find("?")
+    return text if q == -1 else text[:q] + "?"
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -529,6 +537,7 @@ class ZoomAutoRecorderApp:
             web_enabled=config.get("web_enabled", False),
             web_port=config.get("web_port", 8080),
             web_token=config.get("web_token", ""),
+            web_bind=config.get("web_bind", "127.0.0.1"),
             email_config={
                 "enabled": config.get("email_enabled", False),
                 "address": config.get("email_address", ""),
@@ -1258,6 +1267,33 @@ class ZoomAutoRecorderApp:
         port_row.addStretch()
         lay.addLayout(port_row)
 
+        bind_row = QHBoxLayout()
+        bind_row.addWidget(QLabel("Réseau :"))
+        self.remote_bind_combo = QComboBox()
+        self.remote_bind_combo.addItem(
+            "Localhost uniquement (recommandé — seul ce PC peut ouvrir la page)",
+            "127.0.0.1",
+        )
+        self.remote_bind_combo.addItem(
+            "Tous les réseaux (Tailscale / réseau local — accessible depuis un téléphone)",
+            "0.0.0.0",
+        )
+        current_bind = get_remote_web_bind()
+        self.remote_bind_combo.setCurrentIndex(
+            self.remote_bind_combo.findData(current_bind)
+        )
+        self.remote_bind_combo.setToolTip(
+            "Adresse de liaison du serveur web.\n"
+            "• Localhost : la page ne répond que sur ce PC (le plus sûr).\n"
+            "• Tous les réseaux : la page répond sur tous les interfaces "
+            "(Tailscale, Wi-Fi) — à n'activer que pour joindre la page depuis "
+            "un téléphone ou un autre appareil."
+        )
+        self.remote_bind_combo.setMinimumWidth(320)
+        bind_row.addWidget(self.remote_bind_combo)
+        bind_row.addStretch()
+        lay.addLayout(bind_row)
+
         link_row = QHBoxLayout()
         copy_url_btn = QPushButton("📋 Copier le lien complet")
         copy_url_btn.setToolTip("Copie l'adresse complète, jeton inclus.")
@@ -1385,24 +1421,36 @@ class ZoomAutoRecorderApp:
         port = self.remote_port_spin.value() if hasattr(self, "remote_port_spin") else 8080
         token = self.remote_token_edit.text() if hasattr(self, "remote_token_edit") else ""
         service = getattr(self, "remote_service", None)
+        web_bind = get_remote_web_bind()
         if service is not None and service.is_web_running():
             urls = service.web_urls(include_token=True)
+            web_bind = getattr(service, "web_bind", web_bind)
         else:
-            from src.remote_control import _local_hosts
-            urls = [f"http://{host}:{port}/?token={token}" for host in _local_hosts()]
+            suffix = f"/?token={token}" if token else "/"
+            if web_bind == "0.0.0.0":
+                from src.remote_control import _local_hosts
+                urls = [f"http://{host}:{port}{suffix}" for host in _local_hosts()]
+            else:
+                urls = [f"http://127.0.0.1:{port}{suffix}"]
         # Adresse principale : celle qui fonctionne depuis un autre appareil
-        # (première adresse réseau, pas 127.0.0.1).
+        # (première adresse réseau, pas 127.0.0.1). En binding localhost,
+        # l'adresse réseau ne serait pas joignable : on la signale.
         primary = ""
-        for url in urls:
-            if "127.0.0.1" not in url and "localhost" not in url:
-                primary = url
-                break
+        if web_bind == "0.0.0.0":
+            for url in urls:
+                if "127.0.0.1" not in url and "localhost" not in url:
+                    primary = url
+                    break
         if not primary and urls:
             primary = urls[0]
         self._remote_primary_url = primary
         if urls:
+            note = ""
+            if web_bind == "127.0.0.1":
+                note = (" (binding localhost : joignable depuis ce PC uniquement — "
+                         "choisir « Tous les réseaux » pour un téléphone)\n")
             self.remote_urls_lbl.setText(
-                "Adresse à ouvrir depuis le téléphone :\n" + "\n".join(urls)
+                "Adresse à ouvrir depuis le téléphone :" + note + "\n" + "\n".join(urls)
             )
         else:
             self.remote_urls_lbl.setText(
@@ -1465,7 +1513,7 @@ class ZoomAutoRecorderApp:
             )
             return
         if copy_text(url):
-            self.logger.info("Lien de contrôle à distance copié : %s", url)
+            self.logger.info("Lien de contrôle à distance copié : %s", _mask_url(url))
             QMessageBox.information(
                 self.main_window, "Lien copié",
                 "Le lien complet (jeton inclus) a été copié :\n\n" + url +
@@ -1492,7 +1540,7 @@ class ZoomAutoRecorderApp:
             )
             return
         QDesktopServices.openUrl(QUrl(url))
-        self.logger.info("Ouverture de la page de contrôle : %s", url)
+        self.logger.info("Ouverture de la page de contrôle : %s", _mask_url(url))
 
     def regenerate_remote_token(self):
         answer = QMessageBox.question(
@@ -1527,6 +1575,7 @@ class ZoomAutoRecorderApp:
         web_enabled = self.remote_web_cb.isChecked()
         port = self.remote_port_spin.value()
         token = self.remote_token_edit.text().strip() or get_remote_web_token(create=True)
+        web_bind = self.remote_bind_combo.currentData()
         email_enabled = self.remote_email_cb.isChecked()
         address = self.remote_email_edit.text().strip()
         password = self.remote_email_password_edit.text().strip()
@@ -1561,6 +1610,7 @@ class ZoomAutoRecorderApp:
         set_remote_web_enabled(web_enabled)
         set_remote_web_port(port)
         set_remote_web_token(token)
+        set_remote_web_bind(web_bind)
         set_remote_email_enabled(email_enabled)
         set_remote_email_address(address)
         if password:

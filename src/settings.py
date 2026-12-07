@@ -141,6 +141,24 @@ def set_remote_web_port(port: int) -> bool:
     return save_app_settings(settings)
 
 
+# Adresse d'écoute du serveur web de contrôle. Défaut : localhost uniquement
+# (sécurisé). « 0.0.0.0 » est à activer uniquement si l'accès réseau (LAN /
+# Tailscale) est nécessaire ; le jeton reste obligatoire.
+DEFAULT_REMOTE_WEB_BIND = "127.0.0.1"
+VALID_REMOTE_WEB_BINDS = ("127.0.0.1", "0.0.0.0")
+
+
+def get_remote_web_bind() -> str:
+    value = str(load_app_settings().get("remote_web_bind") or DEFAULT_REMOTE_WEB_BIND).strip()
+    return value if value in VALID_REMOTE_WEB_BINDS else DEFAULT_REMOTE_WEB_BIND
+
+
+def set_remote_web_bind(bind: str) -> bool:
+    settings = load_app_settings()
+    settings["remote_web_bind"] = bind if bind in VALID_REMOTE_WEB_BINDS else DEFAULT_REMOTE_WEB_BIND
+    return save_app_settings(settings)
+
+
 def get_remote_web_token(create: bool = True) -> str:
     """Return the access token, generating and saving one on first use."""
     settings = load_app_settings()
@@ -285,6 +303,7 @@ def get_remote_config() -> dict:
     return {
         "web_enabled": get_remote_web_enabled(),
         "web_port": get_remote_web_port(),
+        "web_bind": get_remote_web_bind(),
         "web_token": get_remote_web_token(create=True),
         "email_enabled": get_remote_email_enabled(),
         "email_address": get_remote_email_address(),

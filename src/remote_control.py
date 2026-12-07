@@ -22,6 +22,7 @@ import queue
 import re
 import socket
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from email import message_from_bytes
@@ -332,6 +333,15 @@ def parse_remote_order(text: str, source: str = "web", default_title: str = "") 
     )
 
 
+def _sanitize_field(value: str, limit: int) -> str:
+    """Nettoie un champ saisi : supprime les caractères de contrôle (sauf
+    tabulation) et borne la longueur. Appliqué aux champs du formulaire web
+    et de l'e-mail avant toute utilisation."""
+    text = str(value or "")
+    text = "".join(ch for ch in text if ch == "\t" or ch == "\n" or ord(ch) >= 32)
+    return text[:limit].strip()
+
+
 def build_order_from_form(
     target: str,
     passcode: str = "",
@@ -341,6 +351,14 @@ def build_order_from_form(
     start_at: str = "",
 ) -> RemoteOrder:
     """Construit un ordre à partir des champs de la page web."""
+    # Limites de longueur défensives (le texte libre de l'e-mail est borné
+    # plus bas dans parse_remote_order).
+    target = _sanitize_field(target, 2000)
+    passcode = _sanitize_field(passcode, 64)
+    display_name = _sanitize_field(display_name, 200)
+    title = _sanitize_field(title, 300)
+    duration = _sanitize_field(duration, 16)
+    start_at = _sanitize_field(start_at, 64)
     order = parse_remote_order(target, source="web")
     if passcode.strip():
         order.passcode = passcode.strip()
@@ -699,7 +717,24 @@ class _RemoteRequestHandler(BaseHTTPRequestHandler):
     def service(self) -> "RemoteControlService":
         return self.server.service  # type: ignore[attr-defined]
 
+    @staticmethod
+    def _mask_query(text: str) -> str:
+        """Masque la query string d'une ligne de requête (le jeton d'accès
+        peut y figurer, par exemple « GET /?token=… HTTP/1.1 »)."""
+        marker = " HTTP/"
+        idx = text.find(marker)
+        head = text[:idx] if idx != -1 else text
+        q = head.find("?")
+        if q == -1:
+            return text
+        tail = text[idx:] if idx != -1 else ""
+        return head[:q] + "?" + tail
+
     def log_message(self, fmt, *args):  # noqa: A003
+        # Le 1er argument est la ligne de requête : on masque sa query string
+        # pour ne pas écrire le jeton d'accès dans le journal.
+        if args and isinstance(args[0], str):
+            args = (self._mask_query(args[0]),) + args[1:]
         logger.debug("Page web de contrôle: " + fmt, *args)
 
     # ── helpers ───────────────────────────────────────────────
@@ -723,11 +758,27 @@ class _RemoteRequestHandler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(payload, ensure_ascii=False),
                    "application/json; charset=utf-8")
 
-    def _authorized(self, params: dict) -> bool:
-        given = (_first(params, "token")
+    def _auth_state(self, params: dict, extra_token: str = "") -> int:
+        """Vérifie le jeton avec rate-limiting par adresse IP.
+
+        Retourne 0 si autorisé, 1 si jeton invalide, 2 si l'adresse est
+        temporairement bloquée (trop de tentatives).
+        """
+        client_ip = self.service._client_ip(self)
+        if self.service.auth_rate_limited(client_ip):
+            return 2
+        given = (str(extra_token or "")
+                 or _first(params, "token")
                  or self.headers.get("X-Remote-Token", "")
                  or self.headers.get("Authorization", "").replace("Bearer ", ""))
-        return _token_matches(self.service.current_token(), given)
+        if _token_matches(self.service.current_token(), given):
+            self.service.clear_auth_failures(client_ip)
+            return 0
+        self.service.record_auth_failure(client_ip)
+        return 1
+
+    def _authorized(self, params: dict) -> bool:
+        return self._auth_state(params) == 0
 
     def _send_file(self, file_path) -> None:
         if not file_path:
@@ -774,17 +825,29 @@ class _RemoteRequestHandler(BaseHTTPRequestHandler):
             elif path == "/health":
                 self._json(200, {"ok": True, "app": "ZoomAutoRecorder"})
             elif path == "/api/status":
-                if not self._authorized(params):
+                state = self._auth_state(params)
+                if state == 2:
+                    self._json(429, {"error": "Trop de tentatives, réessayez plus tard."})
+                    return
+                if state == 1:
                     self._json(403, {"error": "Jeton invalide"})
                     return
                 self._json(200, self.service.get_status())
             elif path == "/api/recordings":
-                if not self._authorized(params):
+                state = self._auth_state(params)
+                if state == 2:
+                    self._json(429, {"error": "Trop de tentatives, réessayez plus tard."})
+                    return
+                if state == 1:
                     self._json(403, {"error": "Jeton invalide"})
                     return
                 self._json(200, {"recordings": self.service.get_recordings()})
             elif path.startswith("/download/"):
-                if not self._authorized(params):
+                state = self._auth_state(params)
+                if state == 2:
+                    self._send(429, "Trop de tentatives, réessayez plus tard.", "text/plain; charset=utf-8")
+                    return
+                if state == 1:
                     self._send(403, "Jeton invalide", "text/plain; charset=utf-8")
                     return
                 self._send_file(self.service.get_download_path(path.rsplit("/", 1)[-1]))
@@ -831,7 +894,17 @@ class _RemoteRequestHandler(BaseHTTPRequestHandler):
                        or _first(params, "token")
                        or self.headers.get("X-Remote-Token", "")
                        or self.headers.get("Authorization", "").replace("Bearer ", ""))
-        if not _token_matches(self.service.current_token(), given_token):
+        state = self._auth_state(params, extra_token=str(data.get("token") or ""))
+        if state == 2:
+            if is_api:
+                self._json(429, {"error": "Trop de tentatives, réessayez plus tard."})
+            else:
+                self._send(429, render_remote_page(
+                    self.service, {"token": [given_token]},
+                    error="Trop de tentatives. Réessayez dans quelques minutes.",
+                ))
+            return
+        if state == 1:
             if is_api:
                 self._json(403, {"error": "Jeton invalide"})
             else:
@@ -1113,10 +1186,12 @@ class RemoteControlService:
         web_port: int = 8080,
         web_token: str = "",
         email_config: Optional[dict] = None,
+        web_bind: str = "127.0.0.1",
     ):
         self.web_enabled = bool(web_enabled)
         self.web_port = int(web_port or 8080)
         self.web_token = str(web_token or "")
+        self.web_bind = str(web_bind or "127.0.0.1") or "127.0.0.1"
         self.email_config = dict(email_config or {})
         self.email_enabled = bool(self.email_config.get("enabled"))
 
@@ -1137,6 +1212,60 @@ class RemoteControlService:
         # Source du jeton : lue à chaque requête pour que « Régénérer » ou une
         # autre instance de l'application prenne effet immédiatement.
         self.token_provider: Optional[Callable[[], str]] = None
+
+        # Rate-limiting des tentatives d'authentification (par adresse IP).
+        # Après 5 échecs en 5 minutes, l'adresse est bloquée 15 minutes.
+        self._auth_failures: "dict[str, list[float]]" = {}
+        self._auth_failures_lock = threading.Lock()
+        self._auth_max_failures = 5
+        self._auth_window = 300.0   # secondes (fenêtre glissante)
+        self._auth_block_seconds = 900.0  # blocage après dépassement
+
+    # ── Rate-limiting ─────────────────────────────────────────
+    def auth_rate_limited(self, client_ip: str) -> bool:
+        """Vrai si l'adresse IP est temporairement bloquée (trop d'échecs)."""
+        if not client_ip:
+            return False
+        now = time.monotonic()
+        with self._auth_failures_lock:
+            stamps = self._auth_failures.get(client_ip)
+            if not stamps:
+                return False
+            recent = [t for t in stamps if now - t < self._auth_window]
+            self._auth_failures[client_ip] = recent
+            if len(recent) >= self._auth_max_failures:
+                # Verifier si le blocage est encore actif
+                blocked_until = recent[-1] + self._auth_block_seconds
+                return now < blocked_until
+            return False
+
+    def record_auth_failure(self, client_ip: str) -> None:
+        """Enregistrer un échec d'authentification pour l'adresse IP."""
+        if not client_ip:
+            return
+        now = time.monotonic()
+        with self._auth_failures_lock:
+            stamps = self._auth_failures.get(client_ip, [])
+            # Nettoyer les entrées obsolètes
+            stamps = [t for t in stamps if now - t < self._auth_window]
+            stamps.append(now)
+            self._auth_failures[client_ip] = stamps
+            logger.debug("Échec d'authentification pour %s (%d/%d)",
+                         client_ip, len(stamps), self._auth_max_failures)
+
+    def clear_auth_failures(self, client_ip: str) -> None:
+        """Réinitialiser le compteur après une authentification réussie."""
+        if not client_ip:
+            return
+        with self._auth_failures_lock:
+            self._auth_failures.pop(client_ip, None)
+
+    def _client_ip(self, handler: "_RemoteRequestHandler") -> str:
+        """Extraire l'adresse IP cliente depuis le handler de requête."""
+        try:
+            return handler.client_address[0] if handler.client_address else ""
+        except (AttributeError, IndexError):
+            return ""
 
     def current_token(self) -> str:
         """Jeton effectif (relu depuis les paramètres à chaque appel)."""
@@ -1173,7 +1302,7 @@ class RemoteControlService:
 
     def _start_web(self) -> bool:
         try:
-            self._httpd = _RemoteHTTPServer(("127.0.0.1", self.web_port), _RemoteRequestHandler, self)
+            self._httpd = _RemoteHTTPServer((self.web_bind, self.web_port), _RemoteRequestHandler, self)
         except OSError as exc:
             if _is_our_server(self.web_port):
                 # Une autre instance (par ex. le démarrage automatique) sert
@@ -1195,8 +1324,11 @@ class RemoteControlService:
             target=self._httpd.serve_forever, daemon=True, name="remote-http"
         )
         self._http_thread.start()
-        logger.info("🌐 Page web de contrôle active sur le port %s.", self.web_port)
-        for url in self.web_urls():
+        logger.info(
+            "🌐 Page web de contrôle active sur le port %s (lié à %s).",
+            self.web_port, self.web_bind,
+        )
+        for url in self.web_urls(include_token=False):
             logger.info("   %s", url)
         return True
 
@@ -1249,6 +1381,9 @@ class RemoteControlService:
         return self._email_thread is not None and self._email_thread.is_alive()
 
     def web_urls(self, include_token: bool = True) -> list[str]:
+        """Liens de la page web. En binding localhost, seul le lien
+        127.0.0.1 est joignable ; les hôtes réseau (LAN/Tailscale) ne sont
+        listés que lorsque le service est lié sur 0.0.0.0."""
         urls: list[str] = []
         suffix = ""
         token = self.current_token() if include_token else ""
@@ -1256,8 +1391,10 @@ class RemoteControlService:
             suffix = "/?token=" + token
         else:
             suffix = "/"
-        for host in _local_hosts():
-            urls.append(f"http://{host}:{self.web_port}{suffix}")
+        urls.append(f"http://127.0.0.1:{self.web_port}{suffix}")
+        if self.web_bind == "0.0.0.0":
+            for host in _local_hosts():
+                urls.append(f"http://{host}:{self.web_port}{suffix}")
         return urls
 
     # ── file d'actions (thread GUI) ──────────────────────────

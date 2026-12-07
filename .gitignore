@@ -20,6 +20,7 @@ logs/
 *.db
 *.sqlite
 *.sqlite3
+dsh-acl-report/
 
 # Editors / OS
 .vscode/
