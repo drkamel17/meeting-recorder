@@ -243,6 +243,20 @@ La réunion terminée n’est **pas relancée automatiquement** : vous pouvez la
 
 > Mode avancé : `ZoomAutoRecorder.exe --run-meeting-headless <id>` conserve l’ancien fonctionnement sans interface (aucune fenêtre, arrêt automatique à la fin).
 
+### Heure et heure d’été (DST)
+
+Toutes les dates et heures de l’application sont de l’**heure locale du PC** (aucune conversion de fuseau) : les déclencheurs des tâches sont créés avec un `[datetime]` local, et le Planificateur de tâches de Windows applique ses règles propres lors des bascules de l’heure d’été :
+
+- **Journée de bascule au printemps** (horloge avancée) : un déclencheur placé sur une heure qui n’existe pas (par ex. 02:30 si l’horloge saute de 02:00 à 03:00) ne se déclenche **pas**.
+- **Journée de bascule à l’automne** (horloge reculée) : une heure ambiguë (par ex. 01:30 si l’horloge repasse de 02:00 à 01:00) se déclenche à la **première occurrence**.
+
+Règles pratiques :
+
+- Évitez de planifier une réunion dans la tranche de bascule le jour du changement d’heure.
+- Une réunion dont l’heure prévue est dépassée de plus de 5 minutes ne conserve plus sa tâche (elle est supprimée à la synchronisation) et ne sera pas lancée par le planificateur.
+- Si le fuseau horaire du PC change après l’enregistrement de la réunion, l’heure stockée est réinterprétée dans le nouveau fuseau (pas de conversion) : le déclenchement décalera d’autant.
+- Le planificateur de l’application ne rattrape jamais une réunion manquée : l’heure de début est contrôlée contre l’horloge système au moment du déclenchement.
+
 ## 🌐 Contrôle à distance (téléphone ou e-mail)
 
 L'application peut **s'ouvrir toute seule**, rejoindre une réunion Zoom ou Google Meet et démarrer l'enregistrement à partir d'un ordre envoyé depuis un téléphone ou par e-mail. Deux canaux sont disponibles et peuvent fonctionner **en même temps** :
@@ -413,6 +427,9 @@ Ainsi, l’application fonctionne aussi depuis un dossier protégé comme `Progr
 Les nouveaux mots de passe sont chiffrés avec une clé portable de l’application. Les anciens mots de passe chiffrés avec la clé spécifique de ce PC sont toujours lisibles automatiquement.
 
 ## ⚠️ Notes importantes
+
+### Fuseau horaire et heure d’été
+- Toutes les heures sont de l’heure locale du PC, sans conversion de fuseau : voir la section **Heure et heure d’été (DST)** dans *Planification Windows* pour les règles aux jours de bascule et les précautions à prendre.
 
 ### Limitations Zoom gratuit
 - Les réunions gratuites limitent à **40 minutes**
