@@ -311,7 +311,7 @@ class ZoomAutomation:
 
     # Duree de disparition continue de la fenetre requise pour considerer
     # que la reunion est terminee (tolere un a-coup UIA isole).
-    _END_CONFIRM_SECONDS = 15.0
+    _END_CONFIRM_SECONDS = 30.0
 
     @staticmethod
     def _window_title(win) -> str:
@@ -333,7 +333,8 @@ class ZoomAutomation:
 
         Zoom  : marqueurs de fin dans le titre de la fenetre de reunion ou
                 de la fenetre principale, ou disparition de la fenetre de
-                reunion (confirmee sur 15 s pour tolerer un a-coup UIA).
+                reunion (confirmee sur 30 s pour tolerer un a-coup reseau
+                ou UIA).
         Meet  : marqueurs de fin dans le titre du navigateur ("You've left
                 the call" ...), ou disparition de la fenetre navigateur
                 (onglet ferme). Le simple changement d'onglet ne compte
@@ -2426,7 +2427,14 @@ class ZoomAutomation:
         return False
 
     def _guard_dismiss_ok_dialogs(self) -> None:
-        """Ferme les messages affiches *dans* la fenetre de reunion (avis Zoom)."""
+        """Ferme les messages affiches *dans* la fenetre de reunion (avis Zoom).
+
+        S'attaque uniquement aux boutons strictement labellises « OK »
+        (normalise) : on n'appuie PAS sur « Oui », « Continue », « Accepter »,
+        « Accept » etc. qui pourraient confirmer des actions importantes
+        (stopper l'enregistrement, quitter la reunion, accepter un prompt
+        de securite).
+        """
         # Uniquement Zoom : l'arbre UIA d'un navigateur (Google Meet) est
         # beaucoup trop lourd pour etre parcouru en continu.
         if getattr(self, "_current_platform", "zoom") != "zoom":
@@ -2444,8 +2452,17 @@ class ZoomAutomation:
                     continue
             except Exception:
                 continue
-            if not self._guard_button_is_validation(btn):
+            try:
+                if _norm_label(btn.window_text()) != "ok":
+                    continue
+            except Exception:
                 continue
+            # Ne pas cliquer si le bouton est dans la barre de titre.
+            try:
+                if btn.parent().element_info.control_type == "TitleBar":
+                    continue
+            except Exception:
+                pass
             try:
                 btn.invoke()
             except Exception:
@@ -2453,7 +2470,7 @@ class ZoomAutomation:
                     btn.click_input()
                 except Exception:
                     continue
-            logger.info("Message fermé dans la fenêtre de réunion (bouton de validation).")
+            logger.info("Message fermé dans la fenêtre de réunion (bouton OK).")
             return
 
     def _meeting_hwnd(self) -> int:

@@ -42,9 +42,9 @@ eng._end_watch = None
 eng._get_meeting_window = lambda: None
 eng._get_zoom_window = lambda: Win("Zoom Workplace")
 assert eng.meeting_ended() is False and eng._end_watch is not None, "gone: watch started"
-assert eng.meeting_ended() is False, "gone: not yet 15s"
-eng._end_watch = time.time() - 20
-assert eng.meeting_ended() is True, "gone: 15s confirmed"
+assert eng.meeting_ended() is False, "gone: not yet 30s"
+eng._end_watch = time.time() - 35
+assert eng.meeting_ended() is True, "gone: 30s confirmed"
 
 # fenêtre principale avec marqueur
 eng._end_watch = None
@@ -68,8 +68,8 @@ eng2._current_meeting_window = Win("meet.google.com/abc - Google Chrome")
 assert eng2.meeting_ended() is False, "meet active tab no end"
 eng2._current_meeting_window = None
 assert eng2.meeting_ended() is False, "meet gone: watch started"
-eng2._end_watch = time.time() - 20
-assert eng2.meeting_ended() is True, "meet gone: 15s confirmed"
+eng2._end_watch = time.time() - 35
+assert eng2.meeting_ended() is True, "meet gone: 30s confirmed"
 
 # _set_meeting_window doit réinitialiser la surveillance
 eng3 = ZoomAutomation()

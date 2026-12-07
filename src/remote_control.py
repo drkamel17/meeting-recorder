@@ -1187,8 +1187,15 @@ class EmailOrderWatcher(threading.Thread):
         sender = parseaddr(message.get("From", ""))[1].lower()
         body = _message_body(message)
 
-        allowed = [str(item).lower() for item in (self.config.get("senders") or []) if item]
-        if allowed and not any(item in sender for item in allowed):
+        allowed = [str(item).lower().strip() for item in (self.config.get("senders") or []) if item]
+        if not allowed:
+            logger.warning(
+                "✉️ Aucune adresse expéditeur configurée — le message de %s "
+                "serait ignoré si une liste était exigée. Vérifiez le réglage "
+                "« senders » dans les paramètres de contrôle à distance.",
+                sender or "inconnu",
+            )
+        if allowed and sender not in allowed:
             logger.info("✉️ E-mail ignoré (expéditeur non autorisé): %s", sender)
             return
 

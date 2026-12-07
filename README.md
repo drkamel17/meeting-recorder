@@ -49,7 +49,7 @@ auto zoom/
 │   ├── config.py              # Constantes et chemins dynamiques
 │   ├── logger.py              # Logging
 │   ├── dpi.py                 # Sensibilisation DPI (per-monitor v2, replis)
-│   ├── security.py            # Chiffrement portable
+│   ├── security.py            # Chiffrement DPAPI (repli XOR)
 │   ├── settings.py            # Paramètres persistants (enregistreur, contrôle à distance)
 │   ├── database.py            # SQLite CRUD
 │   ├── scheduler.py           # Planificateur
@@ -349,15 +349,21 @@ Pour que le PC soit joignable **même quand l'application n'est pas ouverte à l
 
 ### 4. Accès depuis Internet
 
-La page écoute sur toutes les interfaces (`0.0.0.0`). Trois options, de la plus simple à la plus robuste :
+La page écoute sur `127.0.0.1` par défaut (boucle locale uniquement — aucun accès réseau).
+Pour un accès depuis un téléphone, configurez **Tailscale** (recommandé) ou **Cloudflare Tunnel** ;
+ces outils redirigent le trafic vers l'adresse locale. Si vous devez activer l'écoute réseau
+(`web_bind = 0.0.0.0` dans les paramètres), utilisez **uniquement** Tailscale ou un tunnel
+Cloudflare — **n'exposez jamais le port 8080 directement sur Internet sans HTTPS ni jeton**.
 
 | Méthode | Utilisation |
 |---------|-------------|
-| **Réseau local** | `http://<nom-du-PC>:8080/?token=...` depuis un téléphone sur le même Wi-Fi |
-| **Tailscale** (recommandé) | Installez Tailscale sur le PC **et** sur le téléphone, puis ouvrez `http://<nom-tailscale-du-PC>:8080/?token=...` — aucun port à ouvrir sur la box |
+| **Tailscale** (recommandé) | Installez Tailscale sur le PC **et** sur le téléphone, puis ouvrez `http://<nom-tailscale-du-PC>:8080/?token=...` — Tailscale route automatiquement vers `127.0.0.1`, aucun réglage d'écoute nécessaire |
 | **Cloudflare Tunnel** | `cloudflared tunnel --url http://localhost:8080` puis utilisez l'URL HTTPS fournie (ajoutez `?token=...`) |
+| **Réseau local** | Changez `web_bind` à `0.0.0.0` dans les paramètres, puis `http://<nom-du-PC>:8080/?token=...` depuis un téléphone sur le même Wi-Fi |
 
-> ⚠️ **N'exposez jamais le port 8080 directement sur Internet sans HTTPS ni jeton.** Préférez Tailscale ou un tunnel Cloudflare.
+> ⚠️ **Sécurité** : Le mot de passe Gmail et le code secret (passcode) sont chiffrés par
+> **Windows DPAPI** (machine-bound) et stockés dans `%LOCALAPPDATA%\ZoomAutoRecorder\`.
+> Le repli XOR legacy reste supporté en lecture mais ne produit plus de nouveaux secrets.
 
 ### 5. Ce qui se passe à la réception d'un ordre
 
