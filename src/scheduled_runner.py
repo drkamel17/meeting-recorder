@@ -5,7 +5,6 @@ joined and recorded even when the main application is closed.
 """
 
 from datetime import datetime, timedelta
-import logging
 import time
 
 from src.database import DatabaseManager

@@ -2,11 +2,8 @@
 Database management for Zoom Auto Recorder using SQLite.
 """
 import sqlite3
-import json
 import logging
-from dataclasses import dataclass, asdict
-from datetime import datetime
-from pathlib import Path
+from dataclasses import dataclass
 from typing import List, Optional
 
 from src.config import DB_PATH, DATA_DIR, DEFAULT_RECORDINGS_DIR
@@ -219,7 +216,6 @@ class DatabaseManager:
     def scan_recordings_folder(self) -> int:
         """Scan the recordings folder and add any new files to the database."""
         try:
-            import os
             from datetime import datetime
 
             dir_path = DEFAULT_RECORDINGS_DIR

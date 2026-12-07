@@ -15,18 +15,18 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QTabWidget, QVBoxLayout, QHBoxLayout,
     QWidget, QLabel, QPushButton, QMessageBox, QTextEdit, QScrollArea,
     QTableWidget, QTableWidgetItem, QListWidget, QFrame, QGroupBox,
-    QGridLayout, QProgressBar, QComboBox, QCheckBox, QLineEdit, QSpinBox,
+    QGridLayout, QComboBox, QCheckBox, QLineEdit, QSpinBox,
     QSystemTrayIcon, QMenu
 )
 from PySide6.QtCore import (
-    QTimer, Qt, QDateTime, QEvent, QObject, Signal, QUrl, QRectF
+    QTimer, Qt, QDateTime, QObject, Signal, QUrl, QRectF
 )
 from PySide6.QtGui import (
     QColor, QDesktopServices, QIcon, QPixmap, QPainter, QPen, QBrush
 )
 
 from src.logger import setup_logging
-from src.database import DatabaseManager, Meeting, Recording
+from src.database import DatabaseManager, Meeting
 from src.ui.add_meeting_dialog import AddMeetingDialog
 from src.ui.windows_tasks_dialog import WindowsTasksDialog
 from src.automation import ZoomAutomation
@@ -64,7 +64,7 @@ from src.config import (
     STATE_WAITING, STATE_LAUNCHING_ZOOM, STATE_JOINING_MEETING,
     STATE_WAITING_ROOM, STATE_IN_MEETING, STATE_RECORDING,
     STATE_COMPLETED, STATE_ERROR, STATE_PAUSED, STATE_CANCELLED,
-    DEFAULT_RECORDINGS_DIR, DATA_DIR, LOG_DIR, APP_VERSION, DB_PATH
+    DEFAULT_RECORDINGS_DIR, LOG_DIR, APP_VERSION, DB_PATH
 )
 
 STATUS_COLORS = {
@@ -1994,14 +1994,14 @@ class ZoomAutoRecorderApp:
                 # Delete file from disk
                 if file_path and os.path.exists(file_path):
                     os.remove(file_path)
-                    logger.info(f"🗑️ Fichier supprimé: {file_path}")
+                    self.logger.info(f"🗑️ Fichier supprimé: {file_path}")
 
                 # Refresh table
                 self.load_recordings()
-                logger.info(f"✅ Enregistrement #{recording_id} supprimé")
+                self.logger.info(f"✅ Enregistrement #{recording_id} supprimé")
 
         except Exception as e:
-            logger.error(f"Erreur suppression enregistrement: {e}")
+            self.logger.error(f"Erreur suppression enregistrement: {e}")
             QMessageBox.critical(self.main_window, "Erreur", f"Impossible de supprimer l'enregistrement:\n{e}")
 
     # ──────────────────────────────────────────────────────────

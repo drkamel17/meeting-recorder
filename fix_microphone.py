@@ -26,7 +26,7 @@ def restore_microphone():
         # Check current state
         mute_val = volume.GetMute()
         current_level = volume.GetMasterVolumeLevelScalar()
-        print(f"Etat actuel du microphone:")
+        print("Etat actuel du microphone:")
         print(f"  Mute: {mute_val} (1=mute, 0=non mute)")
         print(f"  Volume: {current_level:.2f} (0.0 a 1.0)")
 
@@ -43,7 +43,7 @@ def restore_microphone():
         # Verify
         final_mute = volume.GetMute()
         final_level = volume.GetMasterVolumeLevelScalar()
-        print(f"\nEtat final du microphone:")
+        print("\nEtat final du microphone:")
         print(f"  Mute: {final_mute}")
         print(f"  Volume: {final_level:.2f}")
         print("\nMicrophone restaure avec succes!")

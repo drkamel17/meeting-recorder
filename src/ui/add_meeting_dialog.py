@@ -3,7 +3,7 @@ Add Meeting Dialog UI component.
 """
 from PySide6.QtWidgets import (
     QDialog, QFormLayout, QVBoxLayout, QLineEdit, QDateTimeEdit,
-    QSpinBox, QCheckBox, QComboBox, QPushButton, QDialogButtonBox,
+    QSpinBox, QCheckBox, QComboBox, QDialogButtonBox,
     QStackedWidget, QWidget, QLabel
 )
 from PySide6.QtCore import QDateTime, Qt

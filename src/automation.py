@@ -11,17 +11,16 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 from pywinauto import Desktop
-from pyautogui import click, typewrite, hotkey, moveRel, moveTo
+from pyautogui import click, typewrite, hotkey, moveTo
 
 from src.config import (
-    APP_DIR, ZOOM_EXE_CANDIDATES, STATE_WAITING_ROOM, STATE_IN_MEETING,
-    STATE_RECORDING, STATE_COMPLETED, STATE_ERROR, STATE_PAUSED
+    APP_DIR, ZOOM_EXE_CANDIDATES, STATE_IN_MEETING,
+    STATE_COMPLETED, STATE_ERROR
 )
 from src.debug_logger import take_zoom_window_screenshot, dump_zoom_ui_tree
 from src.settings import (
     get_recording_engine,
     get_close_popups_during_recording,
-    ENGINE_KAMELREC,
     ENGINE_WINDOWS_GAMEBAR,
 )
 
@@ -1269,7 +1268,6 @@ class ZoomAutomation:
                 if w.is_visible():
                     try:
                         if w.class_name() == ZOOM_VIDEO_PREVIEW_CLASS:
-                            title = w.window_text()
                             # Only handle if it's a join preview (has Participer button)
                             for ctrl in w.descendants():
                                 try:
@@ -1669,7 +1667,6 @@ class ZoomAutomation:
                 if w.is_visible():
                     try:
                         title = w.window_text()
-                        cls = w.class_name()
 
                         # Check if this is a permission dialog
                         if any(kw in title.lower() for kw in ["micro", "camera", "caméra", "audio", "video", "permission", "autoris", "join audio"]):
@@ -1921,7 +1918,6 @@ class ZoomAutomation:
             time.sleep(3)
 
             before = getattr(self, "_gamebar_files_before", set())
-            started = self._windows_gamebar_started_at or datetime.now()
             new_file = self._wait_for_gamebar_file(before, timeout=45)
 
             if not new_file:
@@ -2786,6 +2782,7 @@ class ZoomAutomation:
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         # Generate destination filename
+        newest_time = os.path.getmtime(newest_file)
         timestamp = datetime.fromtimestamp(newest_time).strftime("%Y%m%d_%H%M%S")
         dest_filename = f"enregistrement_{timestamp}.mp4"
         dest_path = self._unique_path(dest_dir / dest_filename)
@@ -2900,9 +2897,6 @@ class ZoomAutomation:
         try:
             import mss
             import cv2
-            import numpy as np
-            import sounddevice as sd
-            import wave
             import threading
             from src.config import DEFAULT_RECORDINGS_DIR
 

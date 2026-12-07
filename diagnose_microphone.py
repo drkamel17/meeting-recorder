@@ -21,7 +21,7 @@ def diagnose_microphone():
         count = volume.GetChannelCount()
         step, step_count = volume.GetVolumeStepInfo()
 
-        print(f"=== Volume du microphone ===")
+        print("=== Volume du microphone ===")
         print(f"  Mute: {mute}")
         print(f"  Volume (0-1): {level}")
         print(f"  Volume (dB): {db}")
@@ -29,7 +29,7 @@ def diagnose_microphone():
         print(f"  Volume step: {step}/{step_count}")
 
         # Lister tous les devices
-        print(f"\n=== Peripheriques audio ===")
+        print("\n=== Peripheriques audio ===")
         try:
             import sounddevice as sd
             devices_list = sd.query_devices()
@@ -39,7 +39,7 @@ def diagnose_microphone():
         except Exception as e:
             print(f"  (sounddevice error: {e})")
 
-        print(f"\n=== Diagnostic ===")
+        print("\n=== Diagnostic ===")
         print(f"Le volume du micro est a {level*100:.0f}% ({db:.1f} dB)")
         print()
         if db < -30:

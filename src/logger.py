@@ -2,7 +2,6 @@
 Logging setup for Zoom Auto Recorder.
 """
 import logging
-import os
 from logging.handlers import RotatingFileHandler
 
 from src.config import LOG_DIR, LOG_FILE

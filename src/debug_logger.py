@@ -1,9 +1,7 @@
 """
 Debug tools: Screenshots and UI tree dumping for automation troubleshooting.
 """
-import os
 import datetime
-from PySide6.QtGui import QPixmap
 from src.config import DATA_DIR
 
 DEBUG_DIR = DATA_DIR / "debug"

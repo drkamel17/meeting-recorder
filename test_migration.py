@@ -1,10 +1,7 @@
 """Test script for DPAPI migration."""
 import os
-import json
 import base64
-import logging
-from src.security import encrypt_secret, decrypt_secret
-from src.config import APP_SETTINGS_PATH
+from src.security import decrypt_secret
 
 def test_migration():
     # Setup test

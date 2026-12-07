@@ -2,7 +2,6 @@
 
 import json
 import logging
-import os
 import secrets
 
 from src.config import APP_SETTINGS_PATH
