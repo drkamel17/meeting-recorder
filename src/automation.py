@@ -161,6 +161,8 @@ class ZoomAutomation:
         self._recording_original_start = None
         self._current_meeting_window = None
         self._current_platform = "zoom"
+        self._current_meeting_name = ""
+        self._zoom_files_before = None
         self._browser_fallback = None
         self._end_watch = None
         # Surveillance des fenetres qui surgissent pendant l'enregistrement
@@ -1932,6 +1934,7 @@ class ZoomAutomation:
                 DEFAULT_RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
                 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
                 dest = DEFAULT_RECORDINGS_DIR / f"enregistrement_gamebar_{timestamp}.mp4"
+                dest = self._unique_path(dest)
                 try:
                     import shutil
                     shutil.move(str(new_file), str(dest))
@@ -1951,6 +1954,125 @@ class ZoomAutomation:
     # RECORDING CONTROL
     # ═══════════════════════════════════════════════════════════════
 
+    def set_meeting_name(self, name: str) -> None:
+        """Nom de la reunion courante (utilise pour la base de donnees)."""
+        self._current_meeting_name = (name or "").strip()[:200]
+
+    @staticmethod
+    def _unique_path(path: Path) -> Path:
+        """Ne jamais ecraser un fichier existant : ajouter _1, _2... si besoin."""
+        if not path.exists():
+            return path
+        stem, suffix = path.stem, path.suffix
+        i = 1
+        while True:
+            candidate = path.with_name(f"{stem}_{i}{suffix}")
+            if not candidate.exists():
+                return candidate
+            i += 1
+
+    @staticmethod
+    def _free_space_gb(path: Path) -> float | None:
+        """Espace libre (Go) du volume de `path`, sinon None."""
+        try:
+            import shutil as _shutil
+            p = Path(path)
+            while not p.exists() and p.parent != p:
+                p = p.parent
+            return _shutil.disk_usage(str(p)).free / (1024 ** 3)
+        except Exception:
+            return None
+
+    def _warn_low_disk_space(self, paths, context: str) -> None:
+        """Avertir (sans bloquer) si le disque de destination est presque plein."""
+        for p in paths:
+            try:
+                free = self._free_space_gb(p)
+            except Exception:
+                continue
+            if free is not None and free < 1:
+                logger.warning(
+                    f"⚠️ Espace disque faible : {free:.2f} Go libres ({p}). "
+                    f"La réunion peut ne pas être enregistrée en entier ({context})."
+                )
+
+    @staticmethod
+    def _zoom_capture_dirs() -> list[Path]:
+        """Dossiers où Zoom sauvegarde ses enregistrements locaux."""
+        home = Path(os.environ.get("USERPROFILE", str(Path.home())))
+        program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+        dirs = [
+            home / "OneDrive" / "Documents" / "Zoom",
+            home / "Documents" / "Zoom",
+            home / "Documents" / "Zoom Auto Recorder",
+            home / "Videos" / "Zoom",
+            program_files / "Zoom" / "bin" / "Record",
+        ]
+        # Also check any OneDrive Business/personal folders, without assuming
+        # a fixed number of tenants.
+        try:
+            one_drive = home / "OneDrive"
+            if one_drive.is_dir():
+                for d in one_drive.iterdir():
+                    candidate = d / "Documents" / "Zoom"
+                    if d.is_dir() and candidate.is_dir():
+                        dirs.insert(0, candidate)
+        except Exception:
+            pass
+        return dirs
+
+    @classmethod
+    def _zoom_capture_files_snapshot(cls) -> set[str]:
+        """Instantane des fichiers video existants avant demarrage d'enregistrement.
+
+        A l'arret, on ne doit copier qu'un fichier ABSENT de cet instantane,
+        sinon on risque de recopier l'enregistrement d'une reunion precedente
+        si Zoom n'a pas produit de nouveau fichier.
+        """
+        found: set[str] = set()
+        for record_dir in cls._zoom_capture_dirs():
+            if not record_dir.is_dir():
+                continue
+            for root, _dirs, files in os.walk(record_dir):
+                for f in files:
+                    if f.endswith((".mp4", ".m4v")):
+                        found.add(os.path.join(root, f))
+        return found
+
+    @staticmethod
+    def _select_zoom_recording(zoom_record_dirs, before: set[str] | None):
+        """Choisir le fichier a copier.
+
+        De preference le fichier NOUVEAU (absent de l'instantane `before`).
+        A defaut, repli sur le fichier le plus recent (comportement historique).
+        Retourne (fichier_ou_None, est_nouveau).
+        """
+        newest_file = None
+        newest_time = 0.0
+        new_file = None
+        new_time = 0.0
+        for record_dir in zoom_record_dirs:
+            if not os.path.exists(record_dir):
+                continue
+            for root, _dirs, files in os.walk(record_dir):
+                for f in files:
+                    if not f.endswith((".mp4", ".m4v")):
+                        continue
+                    fp = os.path.join(root, f)
+                    try:
+                        mtime = os.path.getmtime(fp)
+                    except OSError:
+                        continue
+                    if before is not None and fp not in before and mtime > new_time:
+                        new_time = mtime
+                        new_file = fp
+                    if mtime > newest_time:
+                        newest_time = mtime
+                        newest_file = fp
+        if new_file:
+            return new_file, True
+        return newest_file, False
+
     def start_recording(self) -> bool:
         """Start recording using the user's preferred engine.
 
@@ -1962,6 +2084,24 @@ class ZoomAutomation:
             if not meeting_win:
                 logger.warning("Fenêtre de réunion non trouvée pour l'enregistrement.")
                 return False
+
+            # Instantane des fichiers existants : a l'arret, on ne doit
+            # copier qu'un fichier NOUVEAU (sinon risque de recopier un
+            # enregistrement d'une reunion precedente).
+            try:
+                self._zoom_files_before = self._zoom_capture_files_snapshot()
+            except Exception:
+                self._zoom_files_before = None
+
+            # Alerte (non bloquante) si le disque de destination est
+            # presque plein (tous moteurs).
+            try:
+                from src.config import DEFAULT_RECORDINGS_DIR
+                dest_dirs = [DEFAULT_RECORDINGS_DIR]
+                dest_dirs.extend(d for d in self._gamebar_capture_dirs() if d.is_dir())
+                self._warn_low_disk_space(dest_dirs, "démarrage de l'enregistrement")
+            except Exception:
+                pass
 
             # Memoriser la fenetre filmee pour ne jamais la fermer.
             if self._current_meeting_window is None:
@@ -2583,7 +2723,7 @@ class ZoomAutomation:
             from src.database import DatabaseManager, Recording
             db = DatabaseManager()
             r = Recording(
-                meeting_name="Zoom Réunion",
+                meeting_name=getattr(self, "_current_meeting_name", "") or "Zoom Réunion",
                 start_time=self._recording_original_start.isoformat() if self._recording_original_start else datetime.now().isoformat(),
                 end_time=datetime.now().isoformat(),
                 duration_seconds=max(0, int(getattr(self, "_recorded_seconds", 0))),
@@ -2623,54 +2763,23 @@ class ZoomAutomation:
         # Wait for Zoom to finish processing
         time.sleep(5)
 
-        # Common Zoom recording locations (resolved dynamically)
-        home = Path(os.environ.get("USERPROFILE", str(Path.home())))
-        program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
-        zoom_record_dirs = [
-            home / "OneDrive" / "Documents" / "Zoom",
-            home / "Documents" / "Zoom",
-            home / "Documents" / "Zoom Auto Recorder",
-            home / "Videos" / "Zoom",
-            program_files / "Zoom" / "bin" / "Record",
-        ]
+        zoom_record_dirs = self._zoom_capture_dirs()
 
-        # Also check any OneDrive Business/personal folders, without assuming
-        # a fixed number of tenants.
-        try:
-            one_drive = home / "OneDrive"
-            if one_drive.is_dir():
-                for d in one_drive.iterdir():
-                    candidate = d / "Documents" / "Zoom"
-                    if d.is_dir() and candidate.is_dir():
-                        zoom_record_dirs.insert(0, candidate)
-        except Exception as e:
-            logger.debug(f"Recherche des dossiers OneDrive impossible: {e}")
-
-        # Find the most recently modified video file
-        newest_file = None
-        newest_time = 0
-
-        for record_dir in zoom_record_dirs:
-            if not os.path.exists(record_dir):
-                continue
-
-            for root, dirs, files in os.walk(record_dir):
-                for f in files:
-                    if f.endswith((".mp4", ".m4v")):
-                        fp = os.path.join(root, f)
-                        try:
-                            mtime = os.path.getmtime(fp)
-                            if mtime > newest_time:
-                                newest_time = mtime
-                                newest_file = fp
-                        except:
-                            continue
+        # Prefer a file that did NOT exist when the recording started,
+        # otherwise fall back to the most recent file (historical behavior).
+        newest_file, is_new = self._select_zoom_recording(
+            zoom_record_dirs, getattr(self, "_zoom_files_before", None))
 
         if not newest_file:
             logger.warning("⚠️ Aucun fichier vidéo trouvé!")
             logger.warning("   L'enregistrement local peut être désactivé dans les paramètres Zoom.")
             logger.warning("   Allez dans Zoom → Paramètres → Enregistrement pour vérifier.")
             return ""
+
+        if not is_new:
+            logger.warning(
+                "⚠️ Pas de nouveau fichier depuis le début de l'enregistrement : "
+                "le fichier choisi est peut-être celui d'une réunion précédente.")
 
         # Create destination directory
         dest_dir = DEFAULT_RECORDINGS_DIR
@@ -2679,7 +2788,7 @@ class ZoomAutomation:
         # Generate destination filename
         timestamp = datetime.fromtimestamp(newest_time).strftime("%Y%m%d_%H%M%S")
         dest_filename = f"enregistrement_{timestamp}.mp4"
-        dest_path = dest_dir / dest_filename
+        dest_path = self._unique_path(dest_dir / dest_filename)
 
         # Copy the file
         shutil.copy2(newest_file, dest_path)
@@ -2807,10 +2916,16 @@ class ZoomAutomation:
             width = rect.width()
             height = rect.height()
 
-            # Create output paths
+            # Alerte (non bloquante) si le disque de destination est presque
+            # plein (une reunion longue pourrait sinon s'interrompre a moitie).
+            self._warn_low_disk_space([DEFAULT_RECORDINGS_DIR], "l'enregistrement intégré")
+
+            # Create output paths (noms uniques : jamais ecraser un fichier)
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            self.screen_recording_path = DEFAULT_RECORDINGS_DIR / f"enregistrement_ecran_{timestamp}.mp4"
-            self.audio_temp_path = DEFAULT_RECORDINGS_DIR / f"_audio_temp_{timestamp}.wav"
+            self.screen_recording_path = self._unique_path(
+                DEFAULT_RECORDINGS_DIR / f"enregistrement_ecran_{timestamp}.mp4")
+            self.audio_temp_path = self._unique_path(
+                DEFAULT_RECORDINGS_DIR / f"_audio_temp_{timestamp}.wav")
             DEFAULT_RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
 
             # Find audio loopback device (Stereo Mix)
@@ -2839,6 +2954,21 @@ class ZoomAutomation:
                 frame_size
             )
 
+            # Detecter un writer mort des maintenant (codec mp4v indisponible,
+            # disque plein...) plutot qu'une video vide a l'arret.
+            if not self.screen_recorder['video'].isOpened():
+                logger.error("❌ Impossible d'ouvrir le fichier vidéo (codec ou espace disque).")
+                try:
+                    self.screen_recorder['video'].release()
+                except Exception:
+                    pass
+                try:
+                    self.screen_recorder['mss'].close()
+                except Exception:
+                    pass
+                self.screen_recorder = None
+                return False
+
             # Start audio recording thread
             if loopback_id is not None:
                 self._audio_thread = threading.Thread(
@@ -2860,6 +2990,26 @@ class ZoomAutomation:
 
         except Exception as e:
             logger.error(f"Erreur démarrage enregistrement écran: {e}")
+            # Nettoyage de l'etat partiel pour ne pas laisser un enregistreur
+            # demie-initialise (mss/video orphelins) derriere nous.
+            try:
+                rec = self.screen_recorder
+                if rec:
+                    video = rec.get('video')
+                    if video:
+                        try:
+                            video.release()
+                        except Exception:
+                            pass
+                    mss_inst = rec.get('mss')
+                    if mss_inst:
+                        try:
+                            mss_inst.close()
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+            self.screen_recorder = None
             return False
 
     def _find_audio_loopback(self) -> int:
@@ -3051,7 +3201,7 @@ class ZoomAutomation:
         except Exception:
             pass
         program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
-        program_files_x86 = os.environ.get("ProgramFiles(x86", r"C:\Program Files (x86)")
+        program_files_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
         candidates += [
             str(Path(program_files) / "ffmpeg" / "bin" / "ffmpeg.exe"),
             str(Path(program_files_x86) / "ffmpeg" / "bin" / "ffmpeg.exe"),
@@ -3086,10 +3236,21 @@ class ZoomAutomation:
             if hasattr(self, '_audio_thread'):
                 self._audio_thread.join(timeout=10)
 
-            # Release resources
-            if self.screen_recorder.get('video'):
-                self.screen_recorder['video'].release()
-            self.screen_recorder['mss'].close()
+            # Release resources (defensive : les champs peuvent manquer si
+            # le demarrage a echoue en partie).
+            video_writer = self.screen_recorder.get('video')
+            if video_writer:
+                try:
+                    video_writer.release()
+                except Exception:
+                    pass
+            mss_inst = self.screen_recorder.get('mss')
+            if mss_inst:
+                try:
+                    mss_inst.close()
+                except Exception:
+                    pass
+            self.screen_recorder = None
 
             elapsed = self._finalize_recorded_elapsed()
             self.recording_state = "stopped"
@@ -3103,22 +3264,8 @@ class ZoomAutomation:
                 logger.info(f"✅ Fichier sauvegardé: {final_path} ({size // 1024} KB)")
                 from src.config import DEFAULT_RECORDINGS_DIR
                 logger.info(f"   Ouvrez le dossier: {DEFAULT_RECORDINGS_DIR}")
-                # Add to database
-                try:
-                    from src.database import DatabaseManager, Recording
-                    db = DatabaseManager()
-                    r = Recording(
-                        meeting_name="Zoom Réunion",
-                        start_time=self._recording_original_start.isoformat() if self._recording_original_start else "",
-                        end_time=datetime.now().isoformat(),
-                        duration_seconds=max(0, int(getattr(self, "_recorded_seconds", 0))),
-                        file_path=final_path,
-                        status="Completed"
-                    )
-                    db.add_recording(r)
-                    logger.info("✅ Enregistrement ajouté à la base de données.")
-                except Exception as e:
-                    logger.warning(f"Erreur ajout DB: {e}")
+                # Add to database (deduplicated with the other engines)
+                self._register_recording(final_path)
                 return final_path
             else:
                 logger.warning("⚠️ Fichier d'enregistrement non trouvé.")

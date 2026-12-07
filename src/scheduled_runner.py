@@ -122,6 +122,7 @@ def run_scheduled_meeting(meeting_id: int) -> int:
         db.update_meeting(meeting)
         logger.info("Démarrage enregistrement : %s", meeting.name)
 
+        engine.set_meeting_name(meeting.name)
         if not engine.start_recording():
             meeting.status = STATE_IN_MEETING
             db.update_meeting(meeting)

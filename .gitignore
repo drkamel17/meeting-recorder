@@ -28,3 +28,6 @@ dsh-acl-report/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Test scratch (workspace-local temp dirs, cleaned up by the tests)
+_tmp_test_recording/

@@ -2012,6 +2012,7 @@ class ZoomAutoRecorderApp:
                     if result == STATE_IN_MEETING:
                         status = STATE_RECORDING
                         self.logger.info(f"🎬 Démarrage enregistrement : {meeting.name}")
+                        self.auto_engine.set_meeting_name(meeting.name)
                         if not self.auto_engine.start_recording():
                             status = STATE_IN_MEETING
                             self.logger.error("❌ Enregistrement non démarré.")
@@ -2042,6 +2043,7 @@ class ZoomAutoRecorderApp:
                     elif result == STATE_IN_MEETING:
                         status = STATE_RECORDING
                         self.logger.info(f"🎬 Démarrage enregistrement : {meeting.name}")
+                        self.auto_engine.set_meeting_name(meeting.name)
                         if not self.auto_engine.start_recording():
                             status = STATE_IN_MEETING
                             self.logger.error("❌ Enregistrement non démarré.")
@@ -2306,6 +2308,9 @@ class ZoomAutoRecorderApp:
     def _manual_start_worker(self):
         ok = False
         try:
+            meeting = getattr(self, "current_meeting", None)
+            if meeting and getattr(meeting, "name", ""):
+                self.auto_engine.set_meeting_name(meeting.name)
             ok = self.auto_engine.start_recording()
         except Exception as e:
             self.logger.error(f"Erreur démarrage enregistrement : {e}")

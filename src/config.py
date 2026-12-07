@@ -50,7 +50,7 @@ USE_KAMELREC = True
 
 # Zoom application paths (common install locations, resolved dynamically)
 _program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
-_program_files_x86 = os.environ.get("ProgramFiles(x86", r"C:\Program Files (x86)")
+_program_files_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
 _appdata = os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming"))
 _local_appdata = os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local"))
 ZOOM_EXE_CANDIDATES = list(dict.fromkeys(filter(None, [
